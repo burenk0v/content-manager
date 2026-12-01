@@ -71,6 +71,22 @@ async def cancel(m,s: FSMContext): await s.clear(); await m.answer("Cancelled.")
 async def settings(m): await m.answer(await settings_text(),reply_markup=settings_kb())
 @dp.callback_query(F.data=="settings")
 async def cbsettings(c): await c.message.answer(await settings_text(),reply_markup=settings_kb()); await c.answer()
+@dp.callback_query(F.data.startswith("cfg:"))
+async def configure_setting(c,s: FSMContext):
+ key=c.data.split(":",1)[1]
+ options={
+  "base":(Form.base,"Send OpenAI-compatible Base URL (e.g. https://api.example.com/v1)."),
+  "key":(Form.key,"Send the API token in your next message. The message will be deleted where possible."),
+  "model":(Form.model,"Send the model name exactly as required by your provider."),
+  "system":(Form.system,"Send the complete System/Developer Message. You can include multiple paragraphs."),
+  "channel":(Form.channel,"Send channel @username or numeric chat ID. The bot must be a channel administrator.")
+ }
+ if key not in options:
+  await c.answer("Unknown setting.",show_alert=True); return
+ state,prompt=options[key]
+ await s.set_state(state)
+ await c.message.answer(prompt+"\\nSend /cancel to abort.")
+ await c.answer()
 @dp.message(Command("set_base_url"))
 async def base(m,s): await ask(m,s,Form.base,"Send OpenAI-compatible Base URL (e.g. https://api.example.com/v1).")
 @dp.message(Form.base)
