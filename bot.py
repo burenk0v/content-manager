@@ -10,6 +10,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import Message, CallbackQuery
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from openai import AsyncOpenAI
+from anthropic import AsyncAnthropic
 from tinydb import TinyDB, Query
 
 logging.basicConfig(level=logging.INFO)
@@ -23,7 +24,7 @@ def escape_md_code(value):
 def get(k,d=""):
  r=S.get(Q.key==k); return r["value"] if r else d
 def setv(k,v): S.upsert({"key":k,"value":v},Q.key==k)
-for k,v in {"base_url":"","api_key":"","model":"","system_message":"You are a professional content writer. Create engaging, accurate posts for a Telegram channel.","channel_id":""}.items():
+for k,v in {"provider":"openai","base_url":"","api_key":"","model":"","system_message":"You are a professional content writer. Create engaging, accurate posts for a Telegram channel.","channel_id":""}.items():
  if S.get(Q.key==k) is None:setv(k,v)
 class Auth(BaseFilter):
  async def __call__(self,e):
@@ -37,13 +38,14 @@ def kb():
  b=InlineKeyboardBuilder(); b.button(text="Settings",callback_data="settings"); b.button(text="Topics",callback_data="topics"); b.button(text="Generate",callback_data="generate"); b.adjust(2,1); return b.as_markup()
 def settings_kb():
  b=InlineKeyboardBuilder()
+ b.button(text="Provider: "+("Anthropic" if get("provider")=="anthropic" else "OpenAI-compatible"),callback_data="provider:toggle")
  b.button(text="Base URL",callback_data="cfg:base")
  b.button(text="API Token",callback_data="cfg:key")
  b.button(text="Model",callback_data="cfg:model")
  b.button(text="System Message",callback_data="cfg:system")
  b.button(text="Publishing Channel",callback_data="cfg:channel")
  b.button(text="Test LLM connection",callback_data="test_llm")
- b.adjust(2,2,1,1)
+ b.adjust(1,2,2,1,1)
  return b.as_markup()
 async def settings_text():
  token=get("api_key"); mask=(token[:3]+"••••"+token[-3:]) if len(token)>8 else ("set" if token else "not set")
@@ -71,6 +73,12 @@ async def cancel(m,state: FSMContext): await state.clear(); await m.answer("Canc
 async def settings(m): await m.answer(await settings_text(),reply_markup=settings_kb())
 @dp.callback_query(F.data=="settings")
 async def cbsettings(c): await c.message.answer(await settings_text(),reply_markup=settings_kb()); await c.answer()
+@dp.callback_query(F.data=="provider:toggle")
+async def toggle_provider(c):
+ setv("provider","anthropic" if get("provider")!="anthropic" else "openai")
+ await c.message.edit_text(await settings_text(),reply_markup=settings_kb())
+ await c.answer("Provider changed.")
+
 @dp.callback_query(F.data.startswith("cfg:"))
 async def configure_setting(c,state: FSMContext):
  key=c.data.split(":",1)[1]
@@ -120,22 +128,25 @@ async def list_topics(m):
  await m.answer("*Topics*\n"+"\n".join(f"{x.doc_id}. {escape_md(x['name'])}" for x in items)+"\nDelete with /topic_delete ID")
 @dp.message(Command("topics"))
 async def topics(m): await list_topics(m)
+async def request_llm(user_prompt,max_tokens=1024):
+ if get("provider","openai")=="anthropic":
+  client=AsyncAnthropic(api_key=get("api_key"),timeout=30.0)
+  response=await client.messages.create(model=get("model"),max_tokens=max_tokens,system=get("system_message"),messages=[{"role":"user","content":user_prompt}])
+  return "".join(block.text for block in response.content if getattr(block,"type",None)=="text").strip()
+ client=AsyncOpenAI(base_url=get("base_url") or None,api_key=get("api_key"),timeout=30.0)
+ response=await client.chat.completions.create(model=get("model"),messages=[{"role":"system","content":get("system_message")},{"role":"user","content":user_prompt}],max_tokens=max_tokens)
+ return (response.choices[0].message.content or "").strip()
+
 @dp.callback_query(F.data=="test_llm")
 async def test_llm(c):
  await c.answer("Testing LLM connection…")
- required=["base_url","api_key","model"]
+ required=["api_key","model"] + (["base_url"] if get("provider","openai")=="openai" else [])
  missing=[name for name in required if not get(name)]
  if missing:
   await c.message.answer("Cannot test connection. Configure: "+", ".join(missing)+".",reply_markup=settings_kb())
   return
  try:
-  client=AsyncOpenAI(base_url=get("base_url"),api_key=get("api_key"),timeout=20.0)
-  response=await client.chat.completions.create(
-   model=get("model"),
-   messages=[{"role":"user","content":"Reply with OK."}],
-   max_tokens=5
-  )
-  answer=(response.choices[0].message.content or "").strip()
+  answer=await request_llm("Reply with OK.",max_tokens=5)
   await c.message.answer("LLM connection successful."+(f"\nResponse: {escape_md(answer)}" if answer else ""),reply_markup=settings_kb())
  except Exception as e:
   logging.warning("LLM connection test failed: %s",type(e).__name__)
@@ -163,10 +174,9 @@ async def gen(c):
  try:
   topic=T.get(doc_id=int(c.data.split(":")[1]))
   if not topic: raise ValueError("Topic not found")
-  if not all([get("base_url"),get("api_key"),get("model")]): raise ValueError("Configure Base URL, API token and model first.")
-  client=AsyncOpenAI(base_url=get("base_url"),api_key=get("api_key"))
-  result=await client.chat.completions.create(model=get("model"),messages=[{"role":"system","content":get("system_message")},{"role":"user","content":f"Write a ready-to-publish Telegram channel post about: {topic['name']}. Return only the post, using Telegram Markdown formatting (*bold*, _italic_, `inline code`, and fenced code blocks). Ensure the Markdown is valid for Telegram."}])
-  content=(result.choices[0].message.content or "").strip()
+  if not all([get("api_key"),get("model")]) or (get("provider","openai")=="openai" and not get("base_url")): raise ValueError("Configure provider credentials and model first.")
+  prompt="Write a ready-to-publish Telegram channel post about: "+topic["name"]+". Return only the post, using Telegram Markdown formatting (*bold*, _italic_, inline code, and fenced code blocks). Ensure the Markdown is valid for Telegram."
+  content=await request_llm(prompt)
   if not content: raise ValueError("Model returned an empty response")
   pid=P.insert({"topic":topic["name"],"content":content})
   b=InlineKeyboardBuilder(); b.button(text="Publish",callback_data=f"pub:{pid}"); b.button(text="Regenerate",callback_data=f"gen:{topic.doc_id}"); b.adjust(1)
