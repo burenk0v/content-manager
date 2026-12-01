@@ -33,6 +33,8 @@ class Auth(BaseFilter):
   return bool(user and chat and chat.type=="private")
 class Form(StatesGroup):
  base=State(); key=State(); model=State(); system=State(); channel=State(); topic=State()
+
+MODEL_CACHE=[]
 dp=Dispatcher(storage=MemoryStorage()); dp.message.filter(Auth()); dp.callback_query.filter(Auth())
 def kb():
  b=InlineKeyboardBuilder(); b.button(text="Settings",callback_data="settings"); b.button(text="Topics",callback_data="topics"); b.button(text="Generate",callback_data="generate"); b.adjust(2,1); return b.as_markup()
@@ -41,11 +43,12 @@ def settings_kb():
  b.button(text="Provider: "+("Anthropic" if get("provider")=="anthropic" else "OpenAI-compatible"),callback_data="provider:toggle")
  b.button(text="Base URL",callback_data="cfg:base")
  b.button(text="API Token",callback_data="cfg:key")
- b.button(text="Model",callback_data="cfg:model")
+ b.button(text="Select Model",callback_data="cfg:model")
  b.button(text="System Message",callback_data="cfg:system")
  b.button(text="Publishing Channel",callback_data="cfg:channel")
  b.button(text="Test LLM connection",callback_data="test_llm")
- b.adjust(1,2,2,1,1)
+ b.button(text="Back to main menu",callback_data="home")
+ b.adjust(1,2,2,1,1,1,1)
  return b.as_markup()
 async def settings_text():
  token=get("api_key"); mask=(token[:3]+"••••"+token[-3:]) if len(token)>8 else ("set" if token else "not set")
@@ -71,10 +74,17 @@ async def start(m): await m.answer("*Content Manager* — Telegram-only AI conte
 async def cancel(m,state: FSMContext): await state.clear(); await m.answer("Cancelled.")
 @dp.message(Command("settings"))
 async def settings(m): await m.answer(await settings_text(),reply_markup=settings_kb())
+@dp.callback_query(F.data=="home")
+async def cbhome(c):
+ await c.message.edit_text("*Content Manager* — Telegram-only AI content assistant.\n\nConfigure LLM: tap Settings or use /settings. Add topics: /topic_add. Set channel: /set_channel. Publish a message by replying to it with /publish.",reply_markup=kb())
+ await c.answer()
+
 @dp.callback_query(F.data=="settings")
 async def cbsettings(c): await c.message.answer(await settings_text(),reply_markup=settings_kb()); await c.answer()
 @dp.callback_query(F.data=="provider:toggle")
 async def toggle_provider(c):
+ global MODEL_CACHE
+ MODEL_CACHE=[]
  setv("provider","anthropic" if get("provider")!="anthropic" else "openai")
  await c.message.edit_text(await settings_text(),reply_markup=settings_kb())
  await c.answer("Provider changed.")
@@ -83,12 +93,15 @@ async def toggle_provider(c):
 async def configure_setting(c,state: FSMContext):
  key=c.data.split(":",1)[1]
  options={
-  "base":(Form.base,"Send OpenAI-compatible Base URL (e.g. https://api.example.com/v1)."),
+  "base":(Form.base,"Send the API Base URL for the selected provider (e.g. https://api.example.com/v1)."),
   "key":(Form.key,"Send the API token in your next message. The message will be deleted where possible."),
   "model":(Form.model,"Send the model name exactly as required by your provider."),
   "system":(Form.system,"Send the complete System/Developer Message. You can include multiple paragraphs."),
   "channel":(Form.channel,"Send channel @username or numeric chat ID. The bot must be a channel administrator.")
  }
+ if key=="model":
+  await show_models(c)
+  return
  if key not in options:
   await c.answer("Unknown setting.",show_alert=True); return
  next_state,prompt=options[key]
@@ -96,7 +109,7 @@ async def configure_setting(c,state: FSMContext):
  await c.message.answer(prompt+"\nSend /cancel to abort.")
  await c.answer()
 @dp.message(Command("set_base_url"))
-async def base(m,state: FSMContext): await ask(m,state,Form.base,"Send OpenAI-compatible Base URL (e.g. https://api.example.com/v1).")
+async def base(m,state: FSMContext): await ask(m,state,Form.base,"Send the API Base URL for the selected provider (e.g. https://api.example.com/v1).")
 @dp.message(Form.base)
 async def base_save(m,state: FSMContext): await save(m,state,"base_url","Base URL")
 @dp.message(Command("set_api_key"))
@@ -130,17 +143,72 @@ async def list_topics(m):
 async def topics(m): await list_topics(m)
 async def request_llm(user_prompt,max_tokens=1024):
  if get("provider","openai")=="anthropic":
-  client=AsyncAnthropic(api_key=get("api_key"),timeout=30.0)
+  client=AsyncAnthropic(api_key=get("api_key"),base_url=get("base_url") or None,timeout=30.0)
   response=await client.messages.create(model=get("model"),max_tokens=max_tokens,system=get("system_message"),messages=[{"role":"user","content":user_prompt}])
   return "".join(block.text for block in response.content if getattr(block,"type",None)=="text").strip()
  client=AsyncOpenAI(base_url=get("base_url") or None,api_key=get("api_key"),timeout=30.0)
  response=await client.chat.completions.create(model=get("model"),messages=[{"role":"system","content":get("system_message")},{"role":"user","content":user_prompt}],max_tokens=max_tokens)
  return (response.choices[0].message.content or "").strip()
 
+async def show_models(c):
+ global MODEL_CACHE
+ await c.answer("Loading available models…")
+ if not get("api_key"):
+  await c.message.answer("Configure API token first.",reply_markup=settings_kb())
+  return
+ try:
+  models=[]
+  if get("provider","openai")=="anthropic":
+   async with AsyncAnthropic(api_key=get("api_key"),base_url=get("base_url") or None,timeout=30.0) as client:
+    async for item in client.models.list(limit=100):
+     models.append(item.id)
+     if len(models)>=100: break
+  else:
+   async with AsyncOpenAI(api_key=get("api_key"),base_url=get("base_url") or None,timeout=30.0) as client:
+    async for item in client.models.list():
+     models.append(item.id)
+     if len(models)>=100: break
+  MODEL_CACHE=sorted(set(models))
+  if not MODEL_CACHE:
+   await c.message.answer("The provider returned no models.",reply_markup=settings_kb())
+   return
+  b=InlineKeyboardBuilder()
+  for i,name in enumerate(MODEL_CACHE):
+   b.button(text=name[:60],callback_data=f"model:set:{i}")
+  b.button(text="Refresh models",callback_data="models:refresh")
+  b.button(text="Enter model manually",callback_data="model:manual")
+  b.button(text="Back to settings",callback_data="settings")
+  b.adjust(1)
+  await c.message.answer("Select a model:",reply_markup=b.as_markup())
+ except Exception as e:
+  logging.warning("Model list request failed: %s",type(e).__name__)
+  await c.message.answer("Could not load models: "+escape_md(str(e)),reply_markup=settings_kb())
+
+@dp.callback_query(F.data=="models:refresh")
+async def refresh_models(c): await show_models(c)
+
+@dp.callback_query(F.data=="model:manual")
+async def model_manual(c,state: FSMContext):
+ await state.set_state(Form.model)
+ await c.message.answer("Send the model name exactly as required by your provider.\nSend /cancel to abort.")
+ await c.answer()
+
+@dp.callback_query(F.data.startswith("model:set:"))
+async def model_select(c):
+ try:
+  index=int(c.data.rsplit(":",1)[1])
+  selected=MODEL_CACHE[index]
+ except (ValueError,IndexError):
+  await c.answer("Model list expired. Refresh it.",show_alert=True)
+  return
+ setv("model",selected)
+ await c.message.edit_text(await settings_text(),reply_markup=settings_kb())
+ await c.answer("Model selected.")
+
 @dp.callback_query(F.data=="test_llm")
 async def test_llm(c):
  await c.answer("Testing LLM connection…")
- required=["api_key","model"] + (["base_url"] if get("provider","openai")=="openai" else [])
+ required=["api_key","model"]
  missing=[name for name in required if not get(name)]
  if missing:
   await c.message.answer("Cannot test connection. Configure: "+", ".join(missing)+".",reply_markup=settings_kb())
@@ -174,7 +242,7 @@ async def gen(c):
  try:
   topic=T.get(doc_id=int(c.data.split(":")[1]))
   if not topic: raise ValueError("Topic not found")
-  if not all([get("api_key"),get("model")]) or (get("provider","openai")=="openai" and not get("base_url")): raise ValueError("Configure provider credentials and model first.")
+  if not all([get("api_key"),get("model")]): raise ValueError("Configure provider credentials and model first.")
   prompt="Write a ready-to-publish Telegram channel post about: "+topic["name"]+". Return only the post, using Telegram Markdown formatting (*bold*, _italic_, inline code, and fenced code blocks). Ensure the Markdown is valid for Telegram."
   content=await request_llm(prompt)
   if not content: raise ValueError("Model returned an empty response")
