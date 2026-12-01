@@ -23,6 +23,7 @@ case "$MODE" in
   [[ "$SRC" == "$APP" ]] || rsync -a --delete --exclude=.git "$SRC/" "$APP/"
   python3 -m venv "$APP/.venv"; "$APP/.venv/bin/pip" install --no-cache-dir -r "$APP/requirements.txt"
   chown -R root:root "$APP"
+  chmod 755 "$APP"
   cat > "/etc/systemd/system/$SERVICE.service" <<EOF
 [Unit]
 Description=Content Manager Telegram Bot
