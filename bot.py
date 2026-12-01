@@ -72,7 +72,7 @@ async def settings(m): await m.answer(await settings_text(),reply_markup=setting
 @dp.callback_query(F.data=="settings")
 async def cbsettings(c): await c.message.answer(await settings_text(),reply_markup=settings_kb()); await c.answer()
 @dp.callback_query(F.data.startswith("cfg:"))
-async def configure_setting(c,state: FSMContext):
+async def configure_setting(c,fsm: FSMContext):
  key=c.data.split(":",1)[1]
  options={
   "base":(Form.base,"Send OpenAI-compatible Base URL (e.g. https://api.example.com/v1)."),
@@ -83,8 +83,8 @@ async def configure_setting(c,state: FSMContext):
  }
  if key not in options:
   await c.answer("Unknown setting.",show_alert=True); return
- state,prompt=options[key]
- await state.set_state(state)
+ next_state,prompt=options[key]
+ await fsm.set_state(next_state)
  await c.message.answer(prompt+"\\nSend /cancel to abort.")
  await c.answer()
 @dp.message(Command("set_base_url"))
