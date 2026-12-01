@@ -49,12 +49,12 @@ async def settings_text():
  token=get("api_key"); mask=(token[:3]+"••••"+token[-3:]) if len(token)>8 else ("set" if token else "not set")
  system="default" if get("system_message")=="You are a professional content writer. Create engaging, accurate posts for a Telegram channel." else ("custom" if get("system_message") else "not set")
  return f"*Settings*\nBase URL: `{escape_md_code(get('base_url') or 'not set')}`\nAPI token: `{mask}`\nModel: `{escape_md_code(get('model') or 'not set')}`\nSystem Message: `{system}`\nChannel: `{escape_md_code(get('channel_id') or 'not set')}`\n\nChoose a setting to change or test the LLM connection."
-async def ask(m,s,state,prompt): await s.set_state(state); await m.answer(prompt+"\nSend /cancel to abort.")
-async def save(m,s,key,label):
+async def ask(m,state_context,new_state,prompt): await state_context.set_state(new_state); await m.answer(prompt+"\nSend /cancel to abort.")
+async def save(m,state_context,key,label):
  val=(m.text or "").strip()
  if not val: await m.answer("Empty value. Try again or /cancel."); return
  setv(key,val)
- await s.clear()
+ await state_context.clear()
  if key=="api_key":
   try: await m.delete()
   except Exception: pass
@@ -66,13 +66,13 @@ async def save(m,s,key,label):
 @dp.message(Command("start","help"))
 async def start(m): await m.answer("*Content Manager* — Telegram-only AI content assistant.\n\nConfigure LLM: tap Settings or use /settings. Add topics: /topic_add. Set channel: /set_channel. Publish a message by replying to it with /publish.",reply_markup=kb())
 @dp.message(Command("cancel"))
-async def cancel(m,s: FSMContext): await s.clear(); await m.answer("Cancelled.")
+async def cancel(m,state: FSMContext): await state.clear(); await m.answer("Cancelled.")
 @dp.message(Command("settings"))
 async def settings(m): await m.answer(await settings_text(),reply_markup=settings_kb())
 @dp.callback_query(F.data=="settings")
 async def cbsettings(c): await c.message.answer(await settings_text(),reply_markup=settings_kb()); await c.answer()
 @dp.callback_query(F.data.startswith("cfg:"))
-async def configure_setting(c,s: FSMContext):
+async def configure_setting(c,fsm: FSMContext):
  key=c.data.split(":",1)[1]
  options={
   "base":(Form.base,"Send OpenAI-compatible Base URL (e.g. https://api.example.com/v1)."),
@@ -83,37 +83,37 @@ async def configure_setting(c,s: FSMContext):
  }
  if key not in options:
   await c.answer("Unknown setting.",show_alert=True); return
- state,prompt=options[key]
- await s.set_state(state)
+ next_state,prompt=options[key]
+ await fsm.set_state(next_state)
  await c.message.answer(prompt+"\\nSend /cancel to abort.")
  await c.answer()
 @dp.message(Command("set_base_url"))
-async def base(m,s): await ask(m,s,Form.base,"Send OpenAI-compatible Base URL (e.g. https://api.example.com/v1).")
+async def base(m,state: FSMContext): await ask(m,state,Form.base,"Send OpenAI-compatible Base URL (e.g. https://api.example.com/v1).")
 @dp.message(Form.base)
-async def base_save(m,s): await save(m,s,"base_url","Base URL")
+async def base_save(m,state: FSMContext): await save(m,state,"base_url","Base URL")
 @dp.message(Command("set_api_key"))
-async def key(m,s): await ask(m,s,Form.key,"Send API token in your next message.")
+async def key(m,state: FSMContext): await ask(m,state,Form.key,"Send API token in your next message.")
 @dp.message(Form.key)
-async def key_save(m,s): await save(m,s,"api_key","API token")
+async def key_save(m,state: FSMContext): await save(m,state,"api_key","API token")
 @dp.message(Command("set_model"))
-async def model(m,s): await ask(m,s,Form.model,"Send model name.")
+async def model(m,state: FSMContext): await ask(m,state,Form.model,"Send model name.")
 @dp.message(Form.model)
-async def model_save(m,s): await save(m,s,"model","Model")
+async def model_save(m,state: FSMContext): await save(m,state,"model","Model")
 @dp.message(Command("set_system_message"))
-async def system(m,s): await ask(m,s,Form.system,"Send the complete System/Developer Message.")
+async def system(m,state: FSMContext): await ask(m,state,Form.system,"Send the complete System/Developer Message.")
 @dp.message(Form.system)
-async def system_save(m,s): await save(m,s,"system_message","System Message")
+async def system_save(m,state: FSMContext): await save(m,state,"system_message","System Message")
 @dp.message(Command("set_channel"))
-async def channel(m,s): await ask(m,s,Form.channel,"Send channel @username or numeric chat ID. Bot must be a channel administrator.")
+async def channel(m,state: FSMContext): await ask(m,state,Form.channel,"Send channel @username or numeric chat ID. Bot must be a channel administrator.")
 @dp.message(Form.channel)
-async def channel_save(m,s): await save(m,s,"channel_id","Channel")
+async def channel_save(m,state: FSMContext): await save(m,state,"channel_id","Channel")
 @dp.message(Command("topic_add"))
-async def topic_add(m,s): await ask(m,s,Form.topic,"Send topic for AI generation.")
+async def topic_add(m,state: FSMContext): await ask(m,state,Form.topic,"Send topic for AI generation.")
 @dp.message(Form.topic)
-async def topic_save(m,s):
+async def topic_save(m,state: FSMContext):
  name=(m.text or "").strip()
  if not name: await m.answer("Topic cannot be empty."); return
- i=T.insert({"name":name}); await s.clear(); await m.answer(f"Added topic #{i}: {escape_md(name)}")
+ i=T.insert({"name":name}); await state.clear(); await m.answer(f"Added topic #{i}: {escape_md(name)}")
 async def list_topics(m):
  items=T.all()
  if not items: await m.answer("No topics yet. Use /topic_add."); return
