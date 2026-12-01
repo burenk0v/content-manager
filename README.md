@@ -32,6 +32,8 @@ sudo bash scripts/deploy.sh update
 sudo bash scripts/deploy.sh deps
 ```
 
+`update` synchronizes application code and restarts the service without touching the virtual environment or installing dependencies. Run `deps` explicitly when `requirements.txt` changes or the environment needs to be recreated. A fresh `install` performs dependency setup automatically.
+
 ## Uninstall
 `sudo bash scripts/deploy.sh uninstall` removes the service and application but preserves configuration and database.
 `sudo bash scripts/deploy.sh uninstall --purge` additionally deletes token/configuration, TinyDB, and service user after typing `PURGE`.
