@@ -22,7 +22,7 @@ def setv(k,v): S.upsert({"key":k,"value":v},Q.key==k)
 for k,v in {"base_url":"","api_key":"","model":"","system_message":"You are a professional content writer. Create engaging, accurate posts for a Telegram channel.","channel_id":""}.items():
  if S.get(Q.key==k) is None:setv(k,v)
 class Auth(BaseFilter):
- async def __call__(self,e): return bool(e.from_user and e.from_user.id in ALLOW)
+ async def __call__(self,e):\n  user=getattr(e,"from_user",None); chat=getattr(e,"chat",None) or getattr(getattr(e,"message",None),"chat",None)\n  return bool(user and user.id in ALLOW and chat and chat.type=="private")
 class Form(StatesGroup):
  base=State(); key=State(); model=State(); system=State(); channel=State(); topic=State()
 dp=Dispatcher(storage=MemoryStorage()); dp.message.filter(Auth()); dp.callback_query.filter(Auth())
@@ -35,7 +35,7 @@ async def ask(m,s,state,prompt): await s.set_state(state); await m.answer(prompt
 async def save(m,s,key,label):
  val=(m.text or "").strip()
  if not val: await m.answer("Empty value. Try again or /cancel."); return
- setv(key,val); await s.clear(); await m.answer(label+" saved.")
+ setv(key,val); await s.clear()\n if key=="api_key":\n  try: await m.delete()\n  except Exception: pass\n await m.answer(label+" saved.")
 @dp.message(Command("start","help"))
 async def start(m): await m.answer("<b>Content Manager</b> — Telegram-only AI content assistant.\n\nConfigure LLM: /settings. Add topics: /topic_add. Set channel: /set_channel. Publish a message by replying to it with /publish.",reply_markup=kb())
 @dp.message(Command("cancel"))
