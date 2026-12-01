@@ -22,7 +22,10 @@ def setv(k,v): S.upsert({"key":k,"value":v},Q.key==k)
 for k,v in {"base_url":"","api_key":"","model":"","system_message":"You are a professional content writer. Create engaging, accurate posts for a Telegram channel.","channel_id":""}.items():
  if S.get(Q.key==k) is None:setv(k,v)
 class Auth(BaseFilter):
- async def __call__(self,e):\n  user=getattr(e,"from_user",None); chat=getattr(e,"chat",None) or getattr(getattr(e,"message",None),"chat",None)\n  return bool(user and user.id in ALLOW and chat and chat.type=="private")
+ async def __call__(self,e):
+  user=getattr(e,"from_user",None)
+  chat=getattr(e,"chat",None) or getattr(getattr(e,"message",None),"chat",None)
+  return bool(user and user.id in ALLOW and chat and chat.type=="private")
 class Form(StatesGroup):
  base=State(); key=State(); model=State(); system=State(); channel=State(); topic=State()
 dp=Dispatcher(storage=MemoryStorage()); dp.message.filter(Auth()); dp.callback_query.filter(Auth())
