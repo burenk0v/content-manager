@@ -14,9 +14,8 @@ case "$MODE" in
   if [[ ! -f "$ENV" ]]; then
    install -d -m 700 "$CONF"
    read -r -s -p "Telegram bot token: " token; echo
-   read -r -p "Allowed Telegram user IDs (comma-separated): " ids
-   [[ -n "$token" && "$ids" =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "Invalid token or allowlist"; exit 1; }
-   umask 077; printf 'BOT_TOKEN=%s\nALLOWED_USER_IDS=%s\nDATA_DIR=%s\n' "$token" "$ids" "$DATA" > "$ENV"; unset token
+   [[ -n "$token" ]] || { echo "Bot token cannot be empty"; exit 1; }
+   umask 077; printf 'BOT_TOKEN=%s\nDATA_DIR=%s\n' "$token" "$DATA" > "$ENV"; unset token
   fi
   id "$USER" >/dev/null 2>&1 || useradd --system --home "$DATA" --create-home --shell /usr/sbin/nologin "$USER"
   install -d -o "$USER" -g "$USER" -m 750 "$DATA" "$APP"
