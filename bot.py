@@ -159,15 +159,13 @@ async def show_models(c):
  try:
   models=[]
   if get("provider","openai")=="anthropic":
-   async with AsyncAnthropic(api_key=get("api_key"),base_url=get("base_url") or None,timeout=30.0) as client:
-    async for item in client.models.list(limit=100):
-     models.append(item.id)
-     if len(models)>=100: break
+   async with AsyncAnthropic(api_key=get("api_key"),base_url=get("base_url") or None,timeout=90.0,max_retries=0) as client:
+    page=await client.models.list(limit=100)
+    models.extend(item.id for item in page.data[:100])
   else:
-   async with AsyncOpenAI(api_key=get("api_key"),base_url=get("base_url") or None,timeout=30.0) as client:
-    async for item in client.models.list():
-     models.append(item.id)
-     if len(models)>=100: break
+   async with AsyncOpenAI(api_key=get("api_key"),base_url=get("base_url") or None,timeout=90.0,max_retries=0) as client:
+    page=await client.models.list()
+    models.extend(item.id for item in page.data[:100])
   MODEL_CACHE=sorted(set(models))
   if not MODEL_CACHE:
    await c.message.answer("The provider returned no models.",reply_markup=settings_kb())
@@ -182,7 +180,11 @@ async def show_models(c):
   await c.message.answer("Select a model:",reply_markup=b.as_markup())
  except Exception as e:
   logging.warning("Model list request failed: %s",type(e).__name__)
-  await c.message.answer("Could not load models: "+escape_md(str(e)),reply_markup=settings_kb())
+  b=InlineKeyboardBuilder()
+  b.button(text="Enter model manually",callback_data="model:manual")
+  b.button(text="Back to settings",callback_data="settings")
+  b.adjust(1)
+  await c.message.answer("Could not load models automatically. The provider may not support model discovery or the request timed out. You can enter the model ID manually.\n\nError: "+escape_md(str(e)),reply_markup=b.as_markup())
 
 @dp.callback_query(F.data=="models:refresh")
 async def refresh_models(c): await show_models(c)
