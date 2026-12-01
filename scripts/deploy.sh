@@ -10,8 +10,9 @@ SRC="$(cd "$(dirname "$0")/.." && pwd)"
 install_deps() {
  apt-get update
  DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-venv rsync
- python3 -m venv "$APP/.venv"
- "$APP/.venv/bin/pip" install --no-cache-dir -r "$APP/requirements.txt"
+ python3 -m venv --upgrade "$APP/.venv"
+ "$APP/.venv/bin/python" -m pip install --upgrade pip
+ "$APP/.venv/bin/python" -m pip install --upgrade --no-cache-dir -r "$APP/requirements.txt"
 }
 
 install_app() {
