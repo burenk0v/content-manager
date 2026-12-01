@@ -28,6 +28,8 @@ sudo systemctl status content-manager
 sudo systemctl restart content-manager
 sudo journalctl -u content-manager -f
 sudo bash scripts/deploy.sh update
+# Recreate the virtual environment and/or install updated dependencies:
+sudo bash scripts/deploy.sh deps
 ```
 
 ## Uninstall
