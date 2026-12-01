@@ -7,7 +7,7 @@ Standalone Python Telegram bot. No web UI, HTTP API, Docker, PostgreSQL, or exte
 - Manage generation topics in Telegram.
 - Generate channel posts using an OpenAI-compatible API.
 - Configure Base URL, API token, model, and System/Developer Message in Telegram chat.
-- User-ID allowlist is set at installation.
+- Access restrictions are managed in BotFather using **Restrict bot usage** and **Allowed users**. The bot itself accepts commands and callbacks only in private chats.
 - TinyDB JSON persistence.
 
 ## Install
@@ -15,7 +15,7 @@ On Debian/Ubuntu with systemd:
 ```bash
 sudo bash scripts/deploy.sh install
 ```
-The installer asks for `BOT_TOKEN` and `ALLOWED_USER_IDS`. The LLM connection is configured in the bot itself.
+The installer asks only for `BOT_TOKEN`. Configure allowed users in BotFather before using the bot. The LLM connection is configured in the bot itself.
 
 ## Commands
 `/start`, `/settings`, `/set_base_url`, `/set_api_key`, `/set_model`, `/set_system_message`, `/set_channel`, `/topic_add`, `/topics`, `/topic_delete ID`, `/generate`, `/publish`, `/cancel`.
