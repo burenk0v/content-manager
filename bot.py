@@ -35,9 +35,20 @@ class Form(StatesGroup):
 dp=Dispatcher(storage=MemoryStorage()); dp.message.filter(Auth()); dp.callback_query.filter(Auth())
 def kb():
  b=InlineKeyboardBuilder(); b.button(text="Settings",callback_data="settings"); b.button(text="Topics",callback_data="topics"); b.button(text="Generate",callback_data="generate"); b.adjust(2,1); return b.as_markup()
+def settings_kb():
+ b=InlineKeyboardBuilder()
+ b.button(text="Base URL",callback_data="cfg:base")
+ b.button(text="API Token",callback_data="cfg:key")
+ b.button(text="Model",callback_data="cfg:model")
+ b.button(text="System Message",callback_data="cfg:system")
+ b.button(text="Publishing Channel",callback_data="cfg:channel")
+ b.button(text="Test LLM connection",callback_data="test_llm")
+ b.adjust(2,2,1,1)
+ return b.as_markup()
 async def settings_text():
  token=get("api_key"); mask=(token[:3]+"••••"+token[-3:]) if len(token)>8 else ("set" if token else "not set")
- return f"*Settings*\nBase URL: `{escape_md_code(get('base_url') or 'not set')}`\nAPI token: `{mask}`\nModel: `{escape_md_code(get('model') or 'not set')}`\nChannel: `{escape_md_code(get('channel_id') or 'not set')}`\nSystem Message: {'set' if get('system_message') else 'not set'}"
+ system="default" if get("system_message")=="You are a professional content writer. Create engaging, accurate posts for a Telegram channel." else ("custom" if get("system_message") else "not set")
+ return f"*Settings*\nBase URL: `{escape_md_code(get('base_url') or 'not set')}`\nAPI token: `{mask}`\nModel: `{escape_md_code(get('model') or 'not set')}`\nSystem Message: `{system}`\nChannel: `{escape_md_code(get('channel_id') or 'not set')}`\n\nChoose a setting to change or test the LLM connection."
 async def ask(m,s,state,prompt): await s.set_state(state); await m.answer(prompt+"\nSend /cancel to abort.")
 async def save(m,s,key,label):
  val=(m.text or "").strip()
@@ -47,7 +58,7 @@ async def save(m,s,key,label):
  if key=="api_key":
   try: await m.delete()
   except Exception: pass
- await m.answer(label+" saved.")
+ await m.answer(label+" saved.",reply_markup=settings_kb() if key!="topic" else None)
 @dp.message(Command("start","help"))
 async def start(m): await m.answer("*Content Manager* — Telegram-only AI content assistant.\n\nConfigure LLM: /settings. Add topics: /topic_add. Set channel: /set_channel. Publish a message by replying to it with /publish.",reply_markup=kb())
 @dp.message(Command("cancel"))
@@ -89,6 +100,27 @@ async def list_topics(m):
  await m.answer("*Topics*\n"+"\n".join(f"{x.doc_id}. {escape_md(x['name'])}" for x in items)+"\nDelete with /topic_delete ID")
 @dp.message(Command("topics"))
 async def topics(m): await list_topics(m)
+@dp.callback_query(F.data=="test_llm")
+async def test_llm(c):
+ await c.answer("Testing LLM connection…")
+ required=["base_url","api_key","model"]
+ missing=[name for name in required if not get(name)]
+ if missing:
+  await c.message.answer("Cannot test connection. Configure: "+", ".join(missing)+".",reply_markup=settings_kb())
+  return
+ try:
+  client=AsyncOpenAI(base_url=get("base_url"),api_key=get("api_key"),timeout=20.0)
+  response=await client.chat.completions.create(
+   model=get("model"),
+   messages=[{"role":"user","content":"Reply with OK."}],
+   max_tokens=5
+  )
+  answer=(response.choices[0].message.content or "").strip()
+  await c.message.answer("LLM connection successful."+(f"\\nResponse: {escape_md(answer)}" if answer else ""),reply_markup=settings_kb())
+ except Exception as e:
+  logging.warning("LLM connection test failed: %s",type(e).__name__)
+  await c.message.answer("LLM connection failed: "+escape_md(str(e)),reply_markup=settings_kb())
+
 @dp.callback_query(F.data=="topics")
 async def cbtopics(c): await list_topics(c.message); await c.answer()
 @dp.message(Command("topic_delete"))
