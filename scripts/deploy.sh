@@ -4,27 +4,39 @@ APP=/opt/content-manager; CONF=/etc/content-manager; DATA=/var/lib/content-manag
 ENV="$CONF/content-manager.env"; USER=contentmgr; SERVICE=content-manager
 MODE="${1:-}"; PURGE=false
 [[ "${2:-}" == "--purge" ]] && PURGE=true
-[[ $# -le 2 ]] || { echo "Usage: $0 {install|update|uninstall [--purge]}"; exit 2; }
+[[ $# -le 2 ]] || { echo "Usage: $0 {install|update|deps|uninstall [--purge]}"; exit 2; }
 [[ $EUID -eq 0 ]] || exec sudo bash "$0" "$@"
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
-case "$MODE" in
- install|update)
-  [[ -f "$SRC/bot.py" && -f "$SRC/requirements.txt" ]] || { echo "Run from repository checkout"; exit 1; }
-  apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-venv rsync
-  if [[ ! -f "$ENV" ]]; then
-   install -d -m 700 "$CONF"
-   read -r -s -p "Telegram bot token: " token; echo
-   [[ -n "$token" ]] || { echo "Bot token cannot be empty"; exit 1; }
-   umask 077; printf 'BOT_TOKEN=%s\nDATA_DIR=%s\n' "$token" "$DATA" > "$ENV"; unset token
-  fi
-  id "$USER" >/dev/null 2>&1 || useradd --system --home "$DATA" --create-home --shell /usr/sbin/nologin "$USER"
-  install -d -o "$USER" -g "$USER" -m 750 "$DATA" "$APP"
-  systemctl stop "$SERVICE" 2>/dev/null || true
-  [[ "$SRC" == "$APP" ]] || rsync -a --delete --exclude=.git "$SRC/" "$APP/"
-  python3 -m venv "$APP/.venv"; "$APP/.venv/bin/pip" install --no-cache-dir -r "$APP/requirements.txt"
-  chown -R root:root "$APP"
-  chmod 755 "$APP"
-  cat > "/etc/systemd/system/$SERVICE.service" <<EOF
+install_deps() {
+ apt-get update
+ DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-venv rsync
+ python3 -m venv "$APP/.venv"
+ "$APP/.venv/bin/pip" install --no-cache-dir -r "$APP/requirements.txt"
+}
+
+install_app() {
+ [[ -f "$SRC/bot.py" && -f "$SRC/requirements.txt" ]] || { echo "Run from repository checkout"; exit 1; }
+ if [[ ! -f "$ENV" ]]; then
+  install -d -m 700 "$CONF"
+  read -r -s -p "Telegram bot token: " token; echo
+  [[ -n "$token" ]] || { echo "Bot token cannot be empty"; exit 1; }
+  umask 077; printf 'BOT_TOKEN=%s\nDATA_DIR=%s\n' "$token" "$DATA" > "$ENV"; unset token
+ fi
+ id "$USER" >/dev/null 2>&1 || useradd --system --home "$DATA" --create-home --shell /usr/sbin/nologin "$USER"
+ install -d -o "$USER" -g "$USER" -m 750 "$DATA" "$APP"
+ systemctl stop "$SERVICE" 2>/dev/null || true
+ [[ "$SRC" == "$APP" ]] || rsync -a --delete --exclude=.git --exclude=.venv "$SRC/" "$APP/"
+ install_deps
+ chown -R root:root "$APP"
+ chmod 755 "$APP"
+ write_service
+ systemctl daemon-reload; systemctl enable "$SERVICE"; systemctl restart "$SERVICE"
+ systemctl --no-pager --full status "$SERVICE" || true
+ echo "Logs: journalctl -u $SERVICE -f"
+}
+
+write_service() {
+ cat > "/etc/systemd/system/$SERVICE.service" <<EOF
 [Unit]
 Description=Content Manager Telegram Bot
 After=network-online.target
@@ -46,9 +58,39 @@ ReadWritePaths=$DATA
 [Install]
 WantedBy=multi-user.target
 EOF
-  systemctl daemon-reload; systemctl enable "$SERVICE"; systemctl restart "$SERVICE"
-  systemctl --no-pager --full status "$SERVICE" || true
-  echo "Logs: journalctl -u $SERVICE -f"
+}
+
+update_app() {
+ [[ -f "$APP/.venv/bin/python" && -f "$APP/bot.py" ]] || {
+  echo "Application or virtual environment is missing. Run install first, or run deps to recreate the environment."
+  exit 1
+ }
+ [[ -f "$SRC/bot.py" && -f "$SRC/requirements.txt" ]] || { echo "Run from repository checkout"; exit 1; }
+ systemctl stop "$SERVICE" 2>/dev/null || true
+ [[ "$SRC" == "$APP" ]] || rsync -a --delete --exclude=.git --exclude=.venv "$SRC/" "$APP/"
+ chown -R root:root "$APP"
+ chmod 755 "$APP"
+ systemctl restart "$SERVICE"
+ systemctl --no-pager --full status "$SERVICE" || true
+ echo "Code updated. Dependencies and virtual environment were left unchanged."
+ echo "If requirements.txt changed, run: sudo $APP/scripts/deploy.sh deps"
+ echo "Logs: journalctl -u $SERVICE -f"
+}
+
+case "$MODE" in
+ install)
+  install_app
+  ;;
+ update)
+  update_app
+  ;;
+ deps)
+  [[ -f "$APP/requirements.txt" ]] || { echo "Application not found at $APP. Run install first."; exit 1; }
+  install_deps
+  chown -R root:root "$APP"
+  chmod 755 "$APP"
+  systemctl restart "$SERVICE" 2>/dev/null || true
+  echo "Virtual environment and dependencies installed/updated."
   ;;
  uninstall)
   systemctl disable --now "$SERVICE" 2>/dev/null || true
@@ -61,5 +103,5 @@ EOF
   else echo "Application/service removed; config and TinyDB retained. Use uninstall --purge to remove all data."
   fi
   ;;
- *) echo "Usage: sudo bash scripts/deploy.sh {install|update|uninstall [--purge]}"; exit 2;;
+ *) echo "Usage: sudo bash scripts/deploy.sh {install|update|deps|uninstall [--purge]}"; exit 2;;
 esac
