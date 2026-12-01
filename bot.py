@@ -38,7 +38,14 @@ async def ask(m,s,state,prompt): await s.set_state(state); await m.answer(prompt
 async def save(m,s,key,label):
  val=(m.text or "").strip()
  if not val: await m.answer("Empty value. Try again or /cancel."); return
- setv(key,val); await s.clear()\n if key=="api_key":\n  try: await m.delete()\n  except Exception: pass\n await m.answer(label+" saved.")
+ setv(key,val)
+ await s.clear()
+ if key=="api_key":
+  try:
+   await m.delete()
+  except Exception:
+   pass
+ await m.answer(label+" saved.")
 @dp.message(Command("start","help"))
 async def start(m): await m.answer("<b>Content Manager</b> — Telegram-only AI content assistant.\n\nConfigure LLM: /settings. Add topics: /topic_add. Set channel: /set_channel. Publish a message by replying to it with /publish.",reply_markup=kb())
 @dp.message(Command("cancel"))
