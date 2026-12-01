@@ -1,7 +1,8 @@
 import asyncio, logging, os
-from html import escape
 from pathlib import Path
 from aiogram import Bot, Dispatcher, F
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
 from aiogram.filters import Command, BaseFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -15,6 +16,10 @@ logging.basicConfig(level=logging.INFO)
 BOT_TOKEN=os.environ["BOT_TOKEN"]
 DATA=Path(os.getenv("DATA_DIR","/var/lib/content-manager")); DATA.mkdir(parents=True,exist_ok=True)
 DB=TinyDB(DATA/"db.json",ensure_ascii=False); S=DB.table("settings"); T=DB.table("topics"); P=DB.table("posts"); Q=Query()
+def escape_md(value):
+ return ''.join('\\'+ch if ch in '_*[' else ch for ch in str(value))
+def escape_md_code(value):
+ return str(value).replace(chr(92),chr(92)*2).replace(chr(96),chr(92)+chr(96))
 def get(k,d=""):
  r=S.get(Q.key==k); return r["value"] if r else d
 def setv(k,v): S.upsert({"key":k,"value":v},Q.key==k)
@@ -32,7 +37,7 @@ def kb():
  b=InlineKeyboardBuilder(); b.button(text="Settings",callback_data="settings"); b.button(text="Topics",callback_data="topics"); b.button(text="Generate",callback_data="generate"); b.adjust(2,1); return b.as_markup()
 async def settings_text():
  token=get("api_key"); mask=(token[:3]+"••••"+token[-3:]) if len(token)>8 else ("set" if token else "not set")
- return f"<b>Settings</b>\nBase URL: <code>{escape(get('base_url') or 'not set')}</code>\nAPI token: <code>{mask}</code>\nModel: <code>{escape(get('model') or 'not set')}</code>\nChannel: <code>{escape(get('channel_id') or 'not set')}</code>\nSystem Message: {'set' if get('system_message') else 'not set'}"
+ return f"*Settings*\nBase URL: `{escape_md_code(get('base_url') or 'not set')}`\nAPI token: `{mask}`\nModel: `{escape_md_code(get('model') or 'not set')}`\nChannel: `{escape_md_code(get('channel_id') or 'not set')}`\nSystem Message: {'set' if get('system_message') else 'not set'}"
 async def ask(m,s,state,prompt): await s.set_state(state); await m.answer(prompt+"\nSend /cancel to abort.")
 async def save(m,s,key,label):
  val=(m.text or "").strip()
@@ -44,7 +49,7 @@ async def save(m,s,key,label):
   except Exception: pass
  await m.answer(label+" saved.")
 @dp.message(Command("start","help"))
-async def start(m): await m.answer("<b>Content Manager</b> — Telegram-only AI content assistant.\n\nConfigure LLM: /settings. Add topics: /topic_add. Set channel: /set_channel. Publish a message by replying to it with /publish.",reply_markup=kb())
+async def start(m): await m.answer("*Content Manager* — Telegram-only AI content assistant.\n\nConfigure LLM: /settings. Add topics: /topic_add. Set channel: /set_channel. Publish a message by replying to it with /publish.",reply_markup=kb())
 @dp.message(Command("cancel"))
 async def cancel(m,s: FSMContext): await s.clear(); await m.answer("Cancelled.")
 @dp.message(Command("settings"))
@@ -77,11 +82,11 @@ async def topic_add(m,s): await ask(m,s,Form.topic,"Send topic for AI generation
 async def topic_save(m,s):
  name=(m.text or "").strip()
  if not name: await m.answer("Topic cannot be empty."); return
- i=T.insert({"name":name}); await s.clear(); await m.answer(f"Added topic #{i}: {escape(name)}")
+ i=T.insert({"name":name}); await s.clear(); await m.answer(f"Added topic #{i}: {escape_md(name)}")
 async def list_topics(m):
  items=T.all()
  if not items: await m.answer("No topics yet. Use /topic_add."); return
- await m.answer("<b>Topics</b>\n"+"\n".join(f"{x.doc_id}. {escape(x['name'])}" for x in items)+"\nDelete with /topic_delete ID")
+ await m.answer("*Topics*\n"+"\n".join(f"{x.doc_id}. {escape_md(x['name'])}" for x in items)+"\nDelete with /topic_delete ID")
 @dp.message(Command("topics"))
 async def topics(m): await list_topics(m)
 @dp.callback_query(F.data=="topics")
@@ -108,13 +113,13 @@ async def gen(c):
   if not topic: raise ValueError("Topic not found")
   if not all([get("base_url"),get("api_key"),get("model")]): raise ValueError("Configure Base URL, API token and model first.")
   client=AsyncOpenAI(base_url=get("base_url"),api_key=get("api_key"))
-  result=await client.chat.completions.create(model=get("model"),messages=[{"role":"system","content":get("system_message")},{"role":"user","content":f"Write a ready-to-publish Telegram channel post about: {topic['name']}. Return only the post."}])
+  result=await client.chat.completions.create(model=get("model"),messages=[{"role":"system","content":get("system_message")},{"role":"user","content":f"Write a ready-to-publish Telegram channel post about: {topic['name']}. Return only the post, using Telegram Markdown formatting (*bold*, _italic_, `inline code`, and fenced code blocks). Ensure the Markdown is valid for Telegram."}])
   content=(result.choices[0].message.content or "").strip()
   if not content: raise ValueError("Model returned an empty response")
   pid=P.insert({"topic":topic["name"],"content":content})
   b=InlineKeyboardBuilder(); b.button(text="Publish",callback_data=f"pub:{pid}"); b.button(text="Regenerate",callback_data=f"gen:{topic.doc_id}"); b.adjust(1)
-  await c.message.answer(f"<b>{escape(topic['name'])}</b>\n\n{escape(content)}",reply_markup=b.as_markup())
- except Exception as e: logging.exception("Generation failed"); await c.message.answer("Generation failed: "+escape(str(e)))
+  await c.message.answer(f"*{escape_md(topic['name'])}*\n\n{content}",reply_markup=b.as_markup())
+ except Exception as e: logging.exception("Generation failed"); await c.message.answer("Generation failed: "+escape_md(str(e)))
 @dp.callback_query(F.data.startswith("pub:"))
 async def pub(c,bot:Bot):
  await c.answer()
@@ -122,14 +127,14 @@ async def pub(c,bot:Bot):
   p=P.get(doc_id=int(c.data.split(":")[1])); dest=get("channel_id")
   if not p or not dest: raise ValueError("Post missing or destination channel is not configured.")
   await bot.send_message(dest,p["content"]); await c.message.answer("Published.")
- except Exception as e: await c.message.answer("Publish failed: "+escape(str(e)))
+ except Exception as e: await c.message.answer("Publish failed: "+escape_md(str(e)))
 @dp.message(Command("publish"))
 async def publish(m,bot:Bot):
  dest=get("channel_id")
  if not dest: await m.answer("Set destination with /set_channel first."); return
  if not m.reply_to_message: await m.answer("Reply to the forwarded/source message with /publish."); return
  try: await bot.copy_message(dest,m.chat.id,m.reply_to_message.message_id); await m.answer("Published.")
- except Exception as e: logging.exception("Publish failed"); await m.answer("Publish failed: "+escape(str(e)))
+ except Exception as e: logging.exception("Publish failed"); await m.answer("Publish failed: "+escape_md(str(e)))
 async def main():
- await dp.start_polling(Bot(BOT_TOKEN),allowed_updates=dp.resolve_used_update_types())
+ await dp.start_polling(Bot(BOT_TOKEN,default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN)),allowed_updates=dp.resolve_used_update_types())
 if __name__=="__main__": asyncio.run(main())
