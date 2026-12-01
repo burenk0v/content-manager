@@ -17,7 +17,7 @@ BOT_TOKEN=os.environ["BOT_TOKEN"]
 DATA=Path(os.getenv("DATA_DIR","/var/lib/content-manager")); DATA.mkdir(parents=True,exist_ok=True)
 DB=TinyDB(DATA/"db.json",ensure_ascii=False); S=DB.table("settings"); T=DB.table("topics"); P=DB.table("posts"); Q=Query()
 def escape_md(value):
- return ''.join('\\'+ch if ch in '_*[' else ch for ch in str(value))
+ return ''.join('\\'+ch if ch in '_*`[\\' else ch for ch in str(value))
 def escape_md_code(value):
  return str(value).replace(chr(92),chr(92)*2).replace(chr(96),chr(92)+chr(96))
 def get(k,d=""):
@@ -58,9 +58,13 @@ async def save(m,s,key,label):
  if key=="api_key":
   try: await m.delete()
   except Exception: pass
- await m.answer(label+" saved.",reply_markup=settings_kb() if key!="topic" else None)
+ if key=="topic":
+  await m.answer(label+" saved.")
+ else:
+  await m.answer(label+" saved.")
+  await m.answer(await settings_text(),reply_markup=settings_kb())
 @dp.message(Command("start","help"))
-async def start(m): await m.answer("*Content Manager* — Telegram-only AI content assistant.\n\nConfigure LLM: /settings. Add topics: /topic_add. Set channel: /set_channel. Publish a message by replying to it with /publish.",reply_markup=kb())
+async def start(m): await m.answer("*Content Manager* — Telegram-only AI content assistant.\n\nConfigure LLM: tap Settings or use /settings. Add topics: /topic_add. Set channel: /set_channel. Publish a message by replying to it with /publish.",reply_markup=kb())
 @dp.message(Command("cancel"))
 async def cancel(m,s: FSMContext): await s.clear(); await m.answer("Cancelled.")
 @dp.message(Command("settings"))
