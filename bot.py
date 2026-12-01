@@ -13,10 +13,9 @@ from tinydb import TinyDB, Query
 
 logging.basicConfig(level=logging.INFO)
 BOT_TOKEN=os.environ["BOT_TOKEN"]
-ALLOW={int(x) for x in os.getenv("ALLOWED_USER_IDS","").split(",") if x.strip()}
 DATA=Path(os.getenv("DATA_DIR","/var/lib/content-manager")); DATA.mkdir(parents=True,exist_ok=True)
 DB=TinyDB(DATA/"db.json",ensure_ascii=False); S=DB.table("settings"); T=DB.table("topics"); P=DB.table("posts"); Q=Query()
-def get(k,d=""): 
+def get(k,d=""):
  r=S.get(Q.key==k); return r["value"] if r else d
 def setv(k,v): S.upsert({"key":k,"value":v},Q.key==k)
 for k,v in {"base_url":"","api_key":"","model":"","system_message":"You are a professional content writer. Create engaging, accurate posts for a Telegram channel.","channel_id":""}.items():
@@ -25,7 +24,7 @@ class Auth(BaseFilter):
  async def __call__(self,e):
   user=getattr(e,"from_user",None)
   chat=getattr(e,"chat",None) or getattr(getattr(e,"message",None),"chat",None)
-  return bool(user and user.id in ALLOW and chat and chat.type=="private")
+  return bool(user and chat and chat.type=="private")
 class Form(StatesGroup):
  base=State(); key=State(); model=State(); system=State(); channel=State(); topic=State()
 dp=Dispatcher(storage=MemoryStorage()); dp.message.filter(Auth()); dp.callback_query.filter(Auth())
@@ -41,10 +40,8 @@ async def save(m,s,key,label):
  setv(key,val)
  await s.clear()
  if key=="api_key":
-  try:
-   await m.delete()
-  except Exception:
-   pass
+  try: await m.delete()
+  except Exception: pass
  await m.answer(label+" saved.")
 @dp.message(Command("start","help"))
 async def start(m): await m.answer("<b>Content Manager</b> — Telegram-only AI content assistant.\n\nConfigure LLM: /settings. Add topics: /topic_add. Set channel: /set_channel. Publish a message by replying to it with /publish.",reply_markup=kb())
@@ -134,6 +131,5 @@ async def publish(m,bot:Bot):
  try: await bot.copy_message(dest,m.chat.id,m.reply_to_message.message_id); await m.answer("Published.")
  except Exception as e: logging.exception("Publish failed"); await m.answer("Publish failed: "+escape(str(e)))
 async def main():
- if not ALLOW: raise RuntimeError("ALLOWED_USER_IDS is empty; refusing to start.")
  await dp.start_polling(Bot(BOT_TOKEN),allowed_updates=dp.resolve_used_update_types())
 if __name__=="__main__": asyncio.run(main())
