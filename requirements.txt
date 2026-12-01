@@ -1,0 +1,3 @@
+aiogram>=3.13,<4
+openai>=1.50,<3
+tinydb>=4.8,<5
