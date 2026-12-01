@@ -77,6 +77,8 @@ async def settings(m): await m.answer(await settings_text(),reply_markup=setting
 async def cbsettings(c): await c.message.answer(await settings_text(),reply_markup=settings_kb()); await c.answer()
 @dp.callback_query(F.data=="provider:toggle")
 async def toggle_provider(c):
+ global MODEL_CACHE
+ MODEL_CACHE=[]
  setv("provider","anthropic" if get("provider")!="anthropic" else "openai")
  await c.message.edit_text(await settings_text(),reply_markup=settings_kb())
  await c.answer("Provider changed.")
@@ -101,7 +103,7 @@ async def configure_setting(c,state: FSMContext):
  await c.message.answer(prompt+"\nSend /cancel to abort.")
  await c.answer()
 @dp.message(Command("set_base_url"))
-async def base(m,state: FSMContext): await ask(m,state,Form.base,"Send OpenAI-compatible Base URL (e.g. https://api.example.com/v1).")
+async def base(m,state: FSMContext): await ask(m,state,Form.base,"Send the API Base URL for the selected provider (e.g. https://api.example.com/v1).")
 @dp.message(Form.base)
 async def base_save(m,state: FSMContext): await save(m,state,"base_url","Base URL")
 @dp.message(Command("set_api_key"))
