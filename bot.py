@@ -85,7 +85,7 @@ async def configure_setting(c,state: FSMContext):
   await c.answer("Unknown setting.",show_alert=True); return
  next_state,prompt=options[key]
  await state.set_state(next_state)
- await c.message.answer(prompt+"\\nSend /cancel to abort.")
+ await c.message.answer(prompt+"\nSend /cancel to abort.")
  await c.answer()
 @dp.message(Command("set_base_url"))
 async def base(m,state: FSMContext): await ask(m,state,Form.base,"Send OpenAI-compatible Base URL (e.g. https://api.example.com/v1).")
@@ -136,7 +136,7 @@ async def test_llm(c):
    max_tokens=5
   )
   answer=(response.choices[0].message.content or "").strip()
-  await c.message.answer("LLM connection successful."+(f"\\nResponse: {escape_md(answer)}" if answer else ""),reply_markup=settings_kb())
+  await c.message.answer("LLM connection successful."+(f"\nResponse: {escape_md(answer)}" if answer else ""),reply_markup=settings_kb())
  except Exception as e:
   logging.warning("LLM connection test failed: %s",type(e).__name__)
   await c.message.answer("LLM connection failed: "+escape_md(str(e)),reply_markup=settings_kb())
