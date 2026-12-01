@@ -20,7 +20,7 @@ install_app() {
   install -d -m 700 "$CONF"
   read -r -s -p "Telegram bot token: " token; echo
   [[ -n "$token" ]] || { echo "Bot token cannot be empty"; exit 1; }
-  umask 077; printf 'BOT_TOKEN=%s\\nDATA_DIR=%s\\n' "$token" "$DATA" > "$ENV"; unset token
+  umask 077; printf 'BOT_TOKEN=%s\nDATA_DIR=%s\n' "$token" "$DATA" > "$ENV"; unset token
  fi
  id "$USER" >/dev/null 2>&1 || useradd --system --home "$DATA" --create-home --shell /usr/sbin/nologin "$USER"
  install -d -o "$USER" -g "$USER" -m 750 "$DATA" "$APP"
