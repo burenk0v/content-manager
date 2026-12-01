@@ -47,7 +47,8 @@ def settings_kb():
  b.button(text="System Message",callback_data="cfg:system")
  b.button(text="Publishing Channel",callback_data="cfg:channel")
  b.button(text="Test LLM connection",callback_data="test_llm")
- b.adjust(1,2,2,1,1)
+ b.button(text="Back to main menu",callback_data="home")
+ b.adjust(1,2,2,1,1,1,1)
  return b.as_markup()
 async def settings_text():
  token=get("api_key"); mask=(token[:3]+"••••"+token[-3:]) if len(token)>8 else ("set" if token else "not set")
@@ -73,6 +74,11 @@ async def start(m): await m.answer("*Content Manager* — Telegram-only AI conte
 async def cancel(m,state: FSMContext): await state.clear(); await m.answer("Cancelled.")
 @dp.message(Command("settings"))
 async def settings(m): await m.answer(await settings_text(),reply_markup=settings_kb())
+@dp.callback_query(F.data=="home")
+async def cbhome(c):
+ await c.message.edit_text("*Content Manager* — Telegram-only AI content assistant.\n\nConfigure LLM: tap Settings or use /settings. Add topics: /topic_add. Set channel: /set_channel. Publish a message by replying to it with /publish.",reply_markup=kb())
+ await c.answer()
+
 @dp.callback_query(F.data=="settings")
 async def cbsettings(c): await c.message.answer(await settings_text(),reply_markup=settings_kb()); await c.answer()
 @dp.callback_query(F.data=="provider:toggle")
