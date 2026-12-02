@@ -8,6 +8,7 @@ Standalone Python Telegram bot. No web UI, HTTP API, Docker, PostgreSQL, or exte
 - Generate channel posts using an OpenAI-compatible API.
 - Configure Base URL, API token, model, and System/Developer Message in Telegram chat.
 - Load bundled System Message presets from the repository's `prompts/` directory or edit a prompt manually in Telegram.
+- Restart the systemd service from the Telegram Settings menu.
 - Access restrictions are managed in BotFather using **Restrict bot usage** and **Allowed users**. The bot itself accepts commands and callbacks only in private chats.
 - TinyDB JSON persistence.
 
@@ -33,7 +34,7 @@ sudo bash scripts/deploy.sh update
 sudo bash scripts/deploy.sh deps
 ```
 
-`update` synchronizes application code and restarts the service without touching the virtual environment or installing dependencies. Run `deps` explicitly when `requirements.txt` changes or the environment needs to be recreated. A fresh `install` performs dependency setup automatically.
+`update` synchronizes application code and restarts the service without touching the virtual environment or installing dependencies. Run `deps` explicitly when `requirements.txt` changes or the environment needs to be recreated. A fresh `install` performs dependency setup automatically. The installer configures a narrowly scoped `sudoers` rule so the bot's service account can request only `systemctl --no-block restart content-manager.service`; the Settings restart button uses this permission. The rule is removed by `uninstall`.
 
 ## Uninstall
 `sudo bash scripts/deploy.sh uninstall` removes the service and application but preserves configuration and database.

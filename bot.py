@@ -163,6 +163,7 @@ def settings_kb():
     b.button(text="System Message", callback_data="cfg:system")
     b.button(text="Publishing Channels", callback_data="channels")
     b.button(text="Test LLM connection", callback_data="test_llm")
+    b.button(text="Restart service", callback_data="service:restart")
     b.button(text="Back to main menu", callback_data="home")
     b.adjust(1, 2, 2, 1, 1, 1)
     return b.as_markup()
@@ -270,6 +271,40 @@ async def settings_callback(callback, state: FSMContext):
     )
     await callback.message.edit_text(await settings_text(), reply_markup=settings_kb())
     await callback.answer()
+
+
+@dp.callback_query(F.data == "service:restart")
+async def restart_service(callback):
+    await callback.answer("Перезапускаю сервис…")
+    await callback.message.edit_text(
+        "Запрошен перезапуск Content Manager. Бот скоро подключится снова.",
+        parse_mode=None,
+    )
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "/usr/bin/sudo",
+            "-n",
+            "/usr/bin/systemctl",
+            "--no-block",
+            "restart",
+            "content-manager.service",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await process.communicate()
+        if process.returncode != 0:
+            error = stderr.decode("utf-8", errors="replace").strip()
+            logging.error("Service restart request failed: %s", error)
+            await callback.message.edit_text(
+                await settings_text("Не удалось перезапустить сервис: " + (error or "sudo/systemctl failed")),
+                reply_markup=settings_kb(),
+            )
+    except Exception:
+        logging.exception("Could not request service restart")
+        await callback.message.edit_text(
+            await settings_text("Не удалось отправить команду перезапуска сервиса."),
+            reply_markup=settings_kb(),
+        )
 
 
 @dp.callback_query(F.data.in_({"home", "nav:home"}))
