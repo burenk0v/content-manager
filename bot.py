@@ -185,7 +185,7 @@ def setting_page(key):
     b.button(text="⚙️ Back to Settings", callback_data="nav:settings")
     b.adjust(1)
     return (
-        "*" + labels[key] + "*\nCurrent value: " + escape_md(values[key]),
+        *" + labels[key] + "*\n📌 Current value: " + escape_md(values[key]),
         b.as_markup(),
     )
 
