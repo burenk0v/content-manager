@@ -644,9 +644,16 @@ async def generate_post(callback):
         b.button(text="Publish", callback_data=f"pub:{post_id}")
         b.button(text="Regenerate", callback_data=f"gen:{topic.doc_id}")
         b.adjust(1)
-        await callback.message.answer(
-            f"*{escape_md(topic['name'])}*\n\n{content}", reply_markup=b.as_markup()
-        )
+        rendered = f"*{escape_md(topic['name'])}*\n\n{content}"
+        try:
+            await callback.message.answer(rendered, reply_markup=b.as_markup())
+        except TelegramBadRequest:
+            logging.warning("Generated text contains invalid Telegram Markdown; retrying as plain text")
+            await callback.message.answer(
+                f"{topic['name']}\n\n{content}",
+                reply_markup=b.as_markup(),
+                parse_mode=None,
+            )
     except Exception as error:
         logging.exception("Post generation failed")
         await callback.message.answer("Generation failed: " + escape_md(str(error)[:1200]))
