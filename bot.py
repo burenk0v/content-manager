@@ -112,6 +112,7 @@ dp.callback_query.filter(Auth())
 
 def main_kb():
     b = InlineKeyboardBuilder()
+    b.button(text="Опубликованные темы", callback_data="published:list:0")
     b.button(text="Settings", callback_data="settings")
     b.adjust(1)
     return b.as_markup()
@@ -812,6 +813,56 @@ async def test_llm(callback):
     await callback.message.edit_text(await settings_text(result), reply_markup=settings_kb())
 
 
+def published_topics_page(page=0):
+    entries = sorted(H.all(), key=lambda item: item.doc_id, reverse=True)
+    page_size = 8
+    total_pages = max(1, (len(entries) + page_size - 1) // page_size)
+    page = max(0, min(page, total_pages - 1))
+    start = page * page_size
+    current = entries[start:start + page_size]
+
+    if not entries:
+        text = "Опубликованных тем пока нет."
+    else:
+        lines = [f"Опубликованные темы · {len(entries)}", ""]
+        for index, item in enumerate(current, start=start + 1):
+            topic = str(item.get("topic", "Без названия")).replace("\\n", " ")
+            if len(topic) > 220:
+                topic = topic[:217] + "..."
+            channel = item.get("channel_name") or item.get("channel_id") or "канал не указан"
+            published_at = item.get("published_at", "")
+            try:
+                published_at = published_at.replace("T", " ")[:16]
+            except Exception:
+                published_at = ""
+            lines.append(f"{index}. {topic}")
+            details = [channel, published_at]
+            lines.append("   " + " · ".join(value for value in details if value))
+        text = "\\n".join(lines)
+
+    b = InlineKeyboardBuilder()
+    if page > 0:
+        b.button(text="← Назад", callback_data=f"published:list:{page - 1}")
+    if page < total_pages - 1:
+        b.button(text="Вперёд →", callback_data=f"published:list:{page + 1}")
+    b.button(text="В главное меню", callback_data="home")
+    b.adjust(2, 1)
+    if total_pages > 1:
+        text += f"\\n\\nСтраница {page + 1}/{total_pages}"
+    return text, b.as_markup()
+
+
+@dp.callback_query(F.data.startswith("published:list:"))
+async def show_published_topics(callback):
+    try:
+        page = int(callback.data.rsplit(":", 1)[1])
+    except (ValueError, IndexError):
+        page = 0
+    text, markup = published_topics_page(page)
+    await callback.message.edit_text(text, parse_mode=None, reply_markup=markup)
+    await callback.answer()
+
+
 async def deliver_generated_post(message, post_id, content, topic, edit=False):
     b = InlineKeyboardBuilder()
     b.button(text="Опубликовать", callback_data=f"pub:{post_id}")
@@ -993,13 +1044,30 @@ async def publish_generated(callback, bot: Bot):
             logging.warning("Generated post Markdown rejected by Telegram; retrying as plain text")
             sent = await bot.send_message(channel["chat_id"], post["content"], parse_mode=None)
         H.insert({"topic": post["topic"], "normalized_topic": normalize_topic(post["topic"]), "content": post["content"], "channel_id": channel["chat_id"], "channel_name": channel["name"], "published_message_id": sent.message_id, "published_at": sent.date.isoformat()})
-        P.update({"status": "published", "channel_id": channel["chat_id"], "channel_name": channel["name"]}, doc_ids=[post_id])
+        # The publication is now safely stored in history; remove the transient draft.
+        P.remove(doc_ids=[post_id])
+
+        messages_to_delete = [
+            (callback.message.chat.id, callback.message.message_id),
+        ]
         if post.get("draft_chat_id") and post.get("draft_message_id"):
+            messages_to_delete.append((post["draft_chat_id"], post["draft_message_id"]))
+        if post.get("source_chat_id") and post.get("source_message_id"):
+            messages_to_delete.append((post["source_chat_id"], post["source_message_id"]))
+
+        deleted = set()
+        for chat_id, message_id in messages_to_delete:
+            if (chat_id, message_id) in deleted:
+                continue
+            deleted.add((chat_id, message_id))
             try:
-                await bot.edit_message_reply_markup(chat_id=post["draft_chat_id"], message_id=post["draft_message_id"], reply_markup=None)
-            except TelegramBadRequest:
-                pass
-        await callback.message.edit_text(f"Опубликовано в канале «{channel['name']}».", parse_mode=None)
+                await bot.delete_message(chat_id=chat_id, message_id=message_id)
+            except Exception:
+                logging.info(
+                    "Could not delete temporary publishing message %s in chat %s",
+                    message_id,
+                    chat_id,
+                )
         await callback.answer("Опубликовано.")
     except Exception as error:
         logging.exception("Publishing generated post failed")
