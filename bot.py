@@ -943,7 +943,7 @@ async def open_saved_draft(callback, bot: Bot):
     status = post.get("status", "draft")
     if status == "selecting_prompt":
         sent = await callback.message.answer(
-            f"Тема получена:\\n{post.get('topic', 'Без названия')}\\n\\nВыберите System Message для генерации:",
+            f"Тема получена:\n{post.get('topic', 'Без названия')}\n\nВыберите System Message для генерации:",
             reply_markup=prompt_selection_kb(post_id),
             parse_mode=None,
         )
