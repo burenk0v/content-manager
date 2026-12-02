@@ -876,7 +876,7 @@ async def open_saved_draft(callback, bot: Bot):
     status = post.get("status", "draft")
     if status == "generating":
         await callback.message.answer(
-            f"Сейчас идёт генерация.\\n\\nТема: {post.get('topic', 'Без названия')}",
+            f"Сейчас идёт генерация.\n\nТема: {post.get('topic', 'Без названия')}",
             parse_mode=None,
         )
         await callback.answer()
@@ -889,14 +889,14 @@ async def open_saved_draft(callback, bot: Bot):
             keyboard.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
             keyboard.adjust(1)
             rendered = (
-                "Похоже, похожая тема уже публиковалась.\\n"
-                f"Предыдущая тема: {duplicate_topic}\\n"
+                "Похоже, похожая тема уже публиковалась.\n"
+                f"Предыдущая тема: {duplicate_topic}\n"
                 f"Сходство: {post.get('duplicate_score', 0):.0%}"
-                + (f"\\nКанал: {post['duplicate_channel']}" if post.get("duplicate_channel") else "")
-                + "\\nВсё равно сгенерировать пост?"
+                + (f"\nКанал: {post['duplicate_channel']}" if post.get("duplicate_channel") else "")
+                + "\nВсё равно сгенерировать пост?"
             )
         else:
-            rendered = f"Запрос ещё проходит проверку.\\n\\nТема: {post.get('topic', 'Без названия')}"
+            rendered = f"Запрос ещё проходит проверку.\n\nТема: {post.get('topic', 'Без названия')}"
             keyboard = InlineKeyboardBuilder()
             keyboard.button(text="Отмена", callback_data=f"draft:cancel:{post_id}")
         chat_id = post.get("draft_chat_id")
@@ -1032,10 +1032,10 @@ async def incoming_topic(message):
             doc_ids=[post_id],
         )
         prompt_message = await message.answer(
-            "Похоже, похожая тема уже публиковалась.\\n"
-            f"Предыдущая тема: {duplicate['topic']}\\nСходство: {duplicate['score']:.0%}"
-            + (f"\\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
-            + "\\nВсё равно сгенерировать пост?", reply_markup=b.as_markup(), parse_mode=None
+            "Похоже, похожая тема уже публиковалась.\n"
+            f"Предыдущая тема: {duplicate['topic']}\nСходство: {duplicate['score']:.0%}"
+            + (f"\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
+            + "\nВсё равно сгенерировать пост?", reply_markup=b.as_markup(), parse_mode=None
         )
         P.update(
             {"draft_chat_id": prompt_message.chat.id, "draft_message_id": prompt_message.message_id},
