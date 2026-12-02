@@ -734,6 +734,152 @@ async def publish_source(message, bot: Bot):
         await message.answer("Publish failed: " + escape_md(str(error)[:900]))
 
 
+async def deliver_generated_post(message, post_id, content, topic, edit=False):
+    b = InlineKeyboardBuilder()
+    b.button(text="Опубликовать", callback_data=f"pub:{post_id}")
+    b.button(text="Перегенерить", callback_data=f"regen:{post_id}")
+    b.adjust(2)
+    rendered = f"*{escape_md(topic)}*\n\n{content}"
+    try:
+        sent = await message.edit_text(rendered, reply_markup=b.as_markup()) if edit else await message.answer(rendered, reply_markup=b.as_markup())
+    except TelegramBadRequest:
+        logging.warning("Generated text contains invalid Telegram Markdown; retrying as plain text")
+        plain = f"{topic}\n\n{content}"
+        sent = await message.edit_text(plain, reply_markup=b.as_markup(), parse_mode=None) if edit else await message.answer(plain, reply_markup=b.as_markup(), parse_mode=None)
+    P.update({"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id}, doc_ids=[post_id])
+
+async def generate_post_for_record(message, post_id, edit=False):
+    post = P.get(doc_id=post_id)
+    if not post:
+        await message.answer("Запрос на генерацию не найден.")
+        return
+    prompt = (
+        "Create exactly one ready-to-publish Telegram channel post about this topic: "
+        + post["topic"]
+        + ". Follow all System Message requirements. Return only the single post, "
+        "without alternatives, explanations, or introductory text. Use valid Telegram Markdown."
+    )
+    content = await request_llm(prompt, max_tokens=1024)
+    if not content:
+        raise ValueError("The model returned an empty response.")
+    P.update({"content": content, "status": "draft"}, doc_ids=[post_id])
+    await deliver_generated_post(message, post_id, content, post["topic"], edit=edit)
+
+@dp.message(F.text & ~F.text.startswith("/"))
+async def incoming_topic(message):
+    topic = (message.text or "").strip()
+    if not topic:
+        return
+    if not get("api_key") or not get("model"):
+        await message.answer("Сначала настройте провайдера, API-токен и модель в Settings.")
+        return
+    duplicate = find_duplicate_topic(topic)
+    post_id = P.insert({"topic": topic, "content": "", "status": "checking", "source_chat_id": message.chat.id, "source_message_id": message.message_id})
+    if duplicate:
+        b = InlineKeyboardBuilder()
+        b.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
+        b.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
+        b.adjust(1)
+        await message.answer(
+            "Похоже, похожая тема уже публиковалась.\n"
+            f"Предыдущая тема: {duplicate['topic']}\nСходство: {duplicate['score']:.0%}"
+            + (f"\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
+            + "\nВсё равно сгенерировать пост?", reply_markup=b.as_markup(), parse_mode=None
+        )
+        return
+    status = await message.answer("Готовлю публикацию…")
+    try:
+        await generate_post_for_record(status, post_id)
+    except Exception as error:
+        logging.exception("Post generation failed")
+        P.update({"status": "failed"}, doc_ids=[post_id])
+        await status.answer("Ошибка генерации: " + escape_md(str(error)[:1000]))
+
+@dp.callback_query(F.data.startswith("dup:"))
+async def duplicate_decision(callback):
+    _, decision, raw_id = callback.data.split(":")
+    post_id = int(raw_id)
+    post = P.get(doc_id=post_id)
+    if not post:
+        await callback.answer("Запрос не найден.", show_alert=True)
+        return
+    if decision == "no":
+        P.update({"status": "cancelled"}, doc_ids=[post_id])
+        await callback.message.edit_text("Запрос отменён. Отправьте новую тему.", parse_mode=None)
+        await callback.answer("Отменено.")
+        return
+    await callback.answer("Генерирую…")
+    try:
+        await callback.message.edit_text("Повтор подтверждён. Готовлю публикацию…", parse_mode=None)
+        await generate_post_for_record(callback.message, post_id)
+    except Exception as error:
+        logging.exception("Confirmed duplicate generation failed")
+        P.update({"status": "failed"}, doc_ids=[post_id])
+        await callback.message.answer("Ошибка генерации: " + escape_md(str(error)[:1000]))
+
+@dp.callback_query(F.data.startswith("regen:"))
+async def regenerate_post(callback):
+    post_id = int(callback.data.split(":")[1])
+    post = P.get(doc_id=post_id)
+    if not post or post.get("status") == "published":
+        await callback.answer("Этот черновик нельзя перегенерировать.", show_alert=True)
+        return
+    await callback.answer("Перегенерирую…")
+    try:
+        await generate_post_for_record(callback.message, post_id, edit=True)
+    except Exception as error:
+        logging.exception("Post regeneration failed")
+        await callback.message.answer("Ошибка повторной генерации: " + escape_md(str(error)[:1000]))
+
+@dp.callback_query(F.data.startswith("pub:"))
+async def choose_publish_channel(callback):
+    post_id = int(callback.data.split(":")[1])
+    post = P.get(doc_id=post_id)
+    if not post or post.get("status") == "published":
+        await callback.answer("Пост не найден или уже опубликован.", show_alert=True)
+        return
+    channels = C.all()
+    if not channels:
+        await callback.answer("Сначала добавьте каналы в настройках.", show_alert=True)
+        return
+    b = InlineKeyboardBuilder()
+    for channel in channels:
+        b.button(text=channel["name"][:60], callback_data=f"pubto:{post_id}:{channel.doc_id}")
+    b.button(text="Отмена", callback_data=f"pubcancel:{post_id}")
+    b.adjust(1)
+    await callback.message.answer("Выберите канал для публикации:", reply_markup=b.as_markup())
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("pubcancel:"))
+async def cancel_publish(callback):
+    await callback.message.edit_text("Публикация отменена.", parse_mode=None)
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("pubto:"))
+async def publish_generated(callback, bot: Bot):
+    _, raw_post_id, raw_channel_id = callback.data.split(":")
+    post_id, channel_doc_id = int(raw_post_id), int(raw_channel_id)
+    post, channel = P.get(doc_id=post_id), C.get(doc_id=channel_doc_id)
+    if not post or not channel or post.get("status") == "published":
+        await callback.answer("Пост или канал не найден, либо пост уже опубликован.", show_alert=True)
+        return
+    try:
+        sent = await bot.send_message(channel["chat_id"], post["content"])
+        H.insert({"topic": post["topic"], "normalized_topic": normalize_topic(post["topic"]), "content": post["content"], "channel_id": channel["chat_id"], "channel_name": channel["name"], "published_message_id": sent.message_id, "published_at": sent.date.isoformat()})
+        P.update({"status": "published", "channel_id": channel["chat_id"], "channel_name": channel["name"]}, doc_ids=[post_id])
+        if post.get("draft_chat_id") and post.get("draft_message_id"):
+            try:
+                await bot.edit_message_reply_markup(chat_id=post["draft_chat_id"], message_id=post["draft_message_id"], reply_markup=None)
+            except TelegramBadRequest:
+                pass
+        await callback.message.edit_text(f"Опубликовано в канале «{channel['name']}».", parse_mode=None)
+        await callback.answer("Опубликовано.")
+    except Exception as error:
+        logging.exception("Publishing generated post failed")
+        await callback.answer("Не удалось опубликовать. Проверьте логи.", show_alert=True)
+        await callback.message.answer("Ошибка публикации: " + escape_md(str(error)[:900]))
+
+
 async def main():
     bot = Bot(
         BOT_TOKEN,
