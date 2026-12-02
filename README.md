@@ -7,6 +7,7 @@ Standalone Python Telegram bot. No web UI, HTTP API, Docker, PostgreSQL, or exte
 - Manage generation topics in Telegram.
 - Generate channel posts using an OpenAI-compatible API.
 - Configure Base URL, API token, model, and System/Developer Message in Telegram chat.
+- Load bundled System Message presets from the repository's `prompts/` directory or edit a prompt manually in Telegram.
 - Access restrictions are managed in BotFather using **Restrict bot usage** and **Allowed users**. The bot itself accepts commands and callbacks only in private chats.
 - TinyDB JSON persistence.
 
@@ -20,7 +21,7 @@ The installer asks only for `BOT_TOKEN`. Configure allowed users in BotFather be
 ## Commands
 `/start`, `/settings`, `/set_base_url`, `/set_api_key`, `/set_model`, `/set_system_message`, `/set_channel`, `/topic_add`, `/topics`, `/topic_delete ID`, `/generate`, `/publish`, `/cancel`.
 
-Setting commands ask for the value in the next message. System Message is the model's system/developer instruction. To publish a message, reply to it with `/publish`. The bot must be an administrator in the destination channel.
+Setting commands ask for the value in the next message. In **Settings → System Message → Load prompt preset**, choose a bundled prompt from `prompts/*.md`; selecting one replaces the active System Message. Add more Markdown files to that directory to provide additional presets (an optional first line `<!-- title: Display name -->` sets the menu label). The prompt files are stored beside `bot.py` and are deployed with the application. You can also edit the active prompt manually. To publish a message, reply to it with `/publish`. The bot must be an administrator in the destination channel.
 
 ## Operations
 ```bash
