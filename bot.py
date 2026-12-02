@@ -1227,10 +1227,11 @@ async def generate_automatic_post(message, post_id, edit=True):
     duplicate = None
     for attempt in range(5):
         prompt = (
-            "Choose exactly one original, specific, useful topic for a Telegram post "
-            "that fits the channel profile and editorial requirements in the System Message. "
+            "Choose exactly one original, specific, useful topic for a Telegram post. "
+            "Use the following channel profile and editorial requirements to guide the choice. "
             "Return only the topic title, in one line. Do not write the post, explanations, "
-            "hashtags, or alternatives."
+            "hashtags, or alternatives.\n\nCHANNEL PROFILE AND EDITORIAL REQUIREMENTS:\n"
+            + post["system_message"]
         )
         if duplicate:
             prompt += (
@@ -1239,7 +1240,12 @@ async def generate_automatic_post(message, post_id, edit=True):
                 + ". Choose a clearly different subject and angle. Do not paraphrase it."
             )
         topic = await request_llm(
-            prompt, max_tokens=160, system_message=post["system_message"]
+            prompt,
+            max_tokens=160,
+            system_message=(
+                "You are an editorial topic planner. Select one original topic that fits "
+                "the supplied channel profile. Return only a concise topic title, never a post."
+            ),
         )
         topic = " ".join((topic or "").strip().splitlines()).strip()
         if topic.lower().startswith("topic:"):
