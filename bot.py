@@ -666,7 +666,7 @@ async def duplicate_decision(callback):
         await callback.answer("Запрос не найден.", show_alert=True)
         return
     if decision == "no":
-        P.update({"status": "cancelled"}, doc_ids=[post_id])
+        P.remove(doc_ids=[post_id])
         await callback.message.edit_text("Запрос отменён. Отправьте новую тему.", parse_mode=None)
         await callback.answer("Отменено.")
         return
@@ -726,7 +726,11 @@ async def publish_generated(callback, bot: Bot):
         await callback.answer("Пост или канал не найден, либо пост уже опубликован.", show_alert=True)
         return
     try:
-        sent = await bot.send_message(channel["chat_id"], post["content"])
+        try:
+            sent = await bot.send_message(channel["chat_id"], post["content"])
+        except TelegramBadRequest:
+            logging.warning("Generated post Markdown rejected by Telegram; retrying as plain text")
+            sent = await bot.send_message(channel["chat_id"], post["content"], parse_mode=None)
         H.insert({"topic": post["topic"], "normalized_topic": normalize_topic(post["topic"]), "content": post["content"], "channel_id": channel["chat_id"], "channel_name": channel["name"], "published_message_id": sent.message_id, "published_at": sent.date.isoformat()})
         P.update({"status": "published", "channel_id": channel["chat_id"], "channel_name": channel["name"]}, doc_ids=[post_id])
         if post.get("draft_chat_id") and post.get("draft_message_id"):
