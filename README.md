@@ -7,7 +7,8 @@ Standalone Python Telegram bot. No web UI, HTTP API, Docker, PostgreSQL, or exte
 - Manage generation topics in Telegram.
 - Generate channel posts using an OpenAI-compatible API.
 - Configure Base URL, API token, model, and System/Developer Message in Telegram chat.
-- Load bundled System Message presets from the repository's `prompts/` directory or edit a prompt manually in Telegram.
+- Choose a named System Message preset for each topic before generation; the selected prompt is saved with the draft and reused for regeneration.
+- Load bundled System Message presets from the repository's `prompts/` directory or edit a prompt manually in Telegram. Runtime prompt files are stored in `/var/lib/content-manager/prompts` and preserved across application updates.
 - Browse the history of published topics from the main menu.
 - Browse saved drafts from the main menu, reopen them with publishing/regeneration/cancel controls, and retry failed generations.
 - Automatically remove the draft, channel picker, and original topic message after successful publication.
