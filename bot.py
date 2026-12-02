@@ -112,6 +112,7 @@ dp.callback_query.filter(Auth())
 
 def main_kb():
     b = InlineKeyboardBuilder()
+    b.button(text="Черновики", callback_data="drafts:list:0")
     b.button(text="Settings", callback_data="settings")
     b.adjust(1)
     return b.as_markup()
@@ -812,6 +813,123 @@ async def test_llm(callback):
     await callback.message.edit_text(await settings_text(result), reply_markup=settings_kb())
 
 
+def drafts_page(page=0):
+    entries = sorted(P.all(), key=lambda item: item.doc_id, reverse=True)
+    page_size = 8
+    total_pages = max(1, (len(entries) + page_size - 1) // page_size)
+    page = max(0, min(page, total_pages - 1))
+    start = page * page_size
+    current = entries[start:start + page_size]
+
+    status_labels = {
+        "draft": "готов",
+        "failed": "ошибка",
+        "generating": "генерация",
+        "checking": "проверка",
+    }
+    if not entries:
+        text = "Черновиков пока нет."
+    else:
+        lines = [f"Черновики · {len(entries)}", "", "Выберите тему:"]
+        for item in current:
+            topic = " ".join(str(item.get("topic", "Без названия")).split())
+            if len(topic) > 48:
+                topic = topic[:45] + "..."
+            status = status_labels.get(item.get("status"), item.get("status", "неизвестно"))
+            b.button(text=f"{status}: {topic}", callback_data=f"drafts:view:{item.doc_id}")
+        text = "\\n".join(lines)
+
+    keyboard = InlineKeyboardBuilder()
+    for item in current:
+        topic = " ".join(str(item.get("topic", "Без названия")).split())
+        if len(topic) > 48:
+            topic = topic[:45] + "..."
+        status = status_labels.get(item.get("status"), item.get("status", "неизвестно"))
+        keyboard.button(text=f"{status}: {topic}", callback_data=f"drafts:view:{item.doc_id}")
+    if page > 0:
+        keyboard.button(text="← Назад", callback_data=f"drafts:list:{page - 1}")
+    if page < total_pages - 1:
+        keyboard.button(text="Вперёд →", callback_data=f"drafts:list:{page + 1}")
+    keyboard.button(text="В главное меню", callback_data="home")
+    keyboard.adjust(1)
+    if total_pages > 1:
+        text += f"\\n\\nСтраница {page + 1}/{total_pages}"
+    return text, keyboard.as_markup()
+
+
+@dp.callback_query(F.data.startswith("drafts:list:"))
+async def show_drafts(callback):
+    try:
+        page = int(callback.data.rsplit(":", 1)[1])
+    except (ValueError, IndexError):
+        page = 0
+    text, markup = drafts_page(page)
+    await callback.message.edit_text(text, parse_mode=None, reply_markup=markup)
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("drafts:view:"))
+async def open_saved_draft(callback, bot: Bot):
+    try:
+        post_id = int(callback.data.rsplit(":", 1)[1])
+    except (ValueError, IndexError):
+        await callback.answer("Некорректный черновик.", show_alert=True)
+        return
+    post = P.get(doc_id=post_id)
+    if not post:
+        await callback.answer("Черновик уже удалён.", show_alert=True)
+        return
+
+    status = post.get("status", "draft")
+    if status in {"generating", "checking"}:
+        label = "Сейчас идёт генерация." if status == "generating" else "Запрос ещё проходит проверку."
+        await callback.message.answer(
+            f"{label}\\n\\nТема: {post.get('topic', 'Без названия')}",
+            parse_mode=None,
+        )
+        await callback.answer()
+        return
+
+    keyboard = InlineKeyboardBuilder()
+    if post.get("content"):
+        keyboard.button(text="Опубликовать", callback_data=f"pub:{post_id}")
+        keyboard.button(text="Перегенерить", callback_data=f"regen:{post_id}")
+        rendered = f"*{escape_md(post.get('topic', 'Без названия'))}*\\n\\n{post['content']}"
+    else:
+        keyboard.button(text="Перегенерить", callback_data=f"regen:{post_id}")
+        rendered = (
+            f"Ошибка генерации\\n\\n*{escape_md(post.get('topic', 'Без названия'))}*"
+            "\\n\\nУ этого черновика пока нет текста. Можно запустить генерацию повторно."
+        )
+    keyboard.button(text="Отмена", callback_data=f"draft:cancel:{post_id}")
+    keyboard.adjust(2, 1)
+
+    chat_id = post.get("draft_chat_id")
+    message_id = post.get("draft_message_id")
+    sent = None
+    if chat_id and message_id:
+        try:
+            sent = await bot.edit_message_text(
+                rendered, chat_id=chat_id, message_id=message_id,
+                reply_markup=keyboard.as_markup(),
+            )
+        except TelegramBadRequest:
+            sent = None
+    if sent is None:
+        try:
+            sent = await callback.message.answer(rendered, reply_markup=keyboard.as_markup())
+        except TelegramBadRequest:
+            plain = f"{post.get('topic', 'Без названия')}\\n\\n{post.get('content') or 'Ошибка генерации. Запустите генерацию повторно.'}"
+            sent = await callback.message.answer(
+                plain, parse_mode=None, reply_markup=keyboard.as_markup()
+            )
+    P.update(
+        {"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id},
+        doc_ids=[post_id],
+    )
+    await callback.answer()
+
+
 async def deliver_generated_post(message, post_id, content, topic, edit=False):
     b = InlineKeyboardBuilder()
     b.button(text="Опубликовать", callback_data=f"pub:{post_id}")
@@ -947,6 +1065,9 @@ async def regenerate_post(callback):
     if not post or post.get("status") == "published":
         await callback.answer("Этот черновик нельзя перегенерировать.", show_alert=True)
         return
+    if post.get("status") == "generating":
+        await callback.answer("Генерация уже выполняется.", show_alert=True)
+        return
     await callback.answer("Перегенерирую…")
     try:
         await generate_post_for_record(callback.message, post_id, edit=True)
@@ -960,6 +1081,9 @@ async def choose_publish_channel(callback):
     post = P.get(doc_id=post_id)
     if not post or post.get("status") == "published":
         await callback.answer("Пост не найден или уже опубликован.", show_alert=True)
+        return
+    if not post.get("content"):
+        await callback.answer("В черновике пока нет текста для публикации.", show_alert=True)
         return
     channels = C.all()
     if not channels:
