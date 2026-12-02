@@ -118,9 +118,9 @@ dp.callback_query.filter(Auth())
 
 def main_kb():
     b = InlineKeyboardBuilder()
-    b.button(text="Опубликованные темы", callback_data="published:list:0")
-    b.button(text="Черновики", callback_data="drafts:list:0")
-    b.button(text="Settings", callback_data="settings")
+    b.button(text="📚 Published Topics", callback_data="published:list:0")
+    b.button(text="📝 Drafts", callback_data="drafts:list:0")
+    b.button(text="⚙️ Settings", callback_data="settings")
     b.adjust(1)
     return b.as_markup()
 
@@ -135,41 +135,41 @@ def token_label():
 async def settings_text(extra=None):
     provider = "Anthropic" if get("provider") == "anthropic" else "OpenAI-compatible"
     lines = [
-        "*Settings*",
-        "Provider: " + escape_md(provider),
-        "Base URL: " + escape_md(get("base_url") or "not set"),
-        "API token: " + escape_md(token_label()),
-        "Model: " + escape_md(get("model") or "not set"),
-        "Prompt presets: " + str(len(load_prompt_presets())),
-        "Publishing channels: " + str(len(C)),
+        "⚙️ *Settings*",
+        "🔌 Provider: " + escape_md(provider),
+        "🌐 Base URL: " + escape_md(get("base_url") or "not set"),
+        "🔑 API token: " + escape_md(token_label()),
+        "🤖 Model: " + escape_md(get("model") or "not set"),
+        "📄 Prompts: " + str(len(load_prompt_presets())),
+        "📢 Publishing channels: " + str(len(C)),
     ]
     if extra:
         lines.extend(["", escape_md(extra)])
-    lines.extend(["", "Choose a setting to edit or test the LLM connection."])
+    lines.extend(["", "Choose a setting to edit or test the AI provider connection."])
     return "\n".join(lines)
 
 
 def settings_kb():
     b = InlineKeyboardBuilder()
     b.button(
-        text="Provider: " + ("Anthropic" if get("provider") == "anthropic" else "OpenAI-compatible"),
+        text="🔌 Provider: " + ("Anthropic" if get("provider") == "anthropic" else "OpenAI-compatible"),
         callback_data="provider:toggle",
     )
-    b.button(text="Base URL", callback_data="cfg:base")
-    b.button(text="API Token", callback_data="cfg:key")
-    b.button(text="Model", callback_data="cfg:model")
-    b.button(text="System Messages", callback_data="prompts:list")
-    b.button(text="Publishing Channels", callback_data="channels")
-    b.button(text="Test LLM connection", callback_data="test_llm")
-    b.button(text="Restart service", callback_data="service:restart")
-    b.button(text="Back to main menu", callback_data="home")
+    b.button(text="🌐 Base URL", callback_data="cfg:base")
+    b.button(text="🔑 API Token", callback_data="cfg:key")
+    b.button(text="🤖 Model", callback_data="cfg:model")
+    b.button(text="📄 System Messages", callback_data="prompts:list")
+    b.button(text="📢 Publishing Channels", callback_data="channels")
+    b.button(text="🧪 Test LLM Connection", callback_data="test_llm")
+    b.button(text="🔄 Restart Service", callback_data="service:restart")
+    b.button(text="🏠 Main Menu", callback_data="home")
     b.adjust(1, 2, 2, 1, 1, 1)
     return b.as_markup()
 
 
 def setting_page(key):
     labels = {
-        "base": "API Base URL", "key": "API Token", "model": "Model",
+        "base": "🌐 API Base URL", "key": "🔑 API Token", "model": "🤖 Model",
     }
     values = {
         "base": get("base_url") or "not set",
@@ -178,14 +178,14 @@ def setting_page(key):
     }
     b = InlineKeyboardBuilder()
     if key == "model":
-        b.button(text="Load model list", callback_data="models:load")
-        b.button(text="Enter model manually", callback_data="model:manual")
+        b.button(text="📋 Load Model List", callback_data="models:load")
+        b.button(text="✍️ Enter Model Manually", callback_data="model:manual")
     else:
-        b.button(text="Edit", callback_data=f"cfg:{key}:edit")
-    b.button(text="Back to Settings", callback_data="nav:settings")
+        b.button(text="✏️ Edit", callback_data=f"cfg:{key}:edit")
+    b.button(text="⚙️ Back to Settings", callback_data="nav:settings")
     b.adjust(1)
     return (
-        "*" + labels[key] + "*\nCurrent value: " + escape_md(values[key]),
+        "*" + labels[key] + "*\n📌 Current value: " + escape_md(values[key]),
         b.as_markup(),
     )
 
@@ -212,9 +212,9 @@ async def begin_input(callback, state, state_value, prompt):
         menu_chat_id=callback.message.chat.id,
     )
     b = InlineKeyboardBuilder()
-    b.button(text="Cancel", callback_data="nav:cancel")
+    b.button(text="❌ Cancel", callback_data="nav:cancel")
     await callback.message.edit_text(
-        prompt + "\n\nSend /cancel to abort.", reply_markup=b.as_markup()
+        prompt + "\n\nSend /cancel to cancel.", reply_markup=b.as_markup()
     )
     await callback.answer()
 
@@ -222,7 +222,7 @@ async def begin_input(callback, state, state_value, prompt):
 async def save_setting(message, state, key, label, bot):
     value = (message.text or "").strip()
     if not value:
-        await message.answer("Empty value. Please try again or send /cancel.")
+        await message.answer("⚠️ The value cannot be empty. Please try again or send /cancel.")
         return
     setv(key, value)
     if key == "api_key":
@@ -231,18 +231,18 @@ async def save_setting(message, state, key, label, bot):
         except Exception:
             logging.warning("Could not delete API token message")
     text, markup = setting_page(key)
-    updated = await edit_menu(bot, state, text + "\n\n" + label + " saved.", markup)
+    updated = await edit_menu(bot, state, text + "\n\n✅ " + label + " saved.", markup)
     await state.clear()
     if not updated:
-        await message.answer(label + " saved.", reply_markup=settings_kb())
+        await message.answer("✅ " + label + " saved.", reply_markup=settings_kb())
 
 
 @dp.message(Command("start", "help"))
 async def start(message):
     await message.answer(
-        "*Content Manager* — Telegram-only AI content assistant.\n\n"
-        "Configure the System Message, LLM and publishing channels in Settings. "
-        "Send a topic as a message to generate a post.",
+        "🤖 *Content Manager* — Telegram-only AI content assistant.\n\n"
+        "⚙️ Configure your prompts, AI provider, and publishing channels in Settings. "
+        "💬 Send a topic as a message to generate a post.",
         reply_markup=main_kb(),
     )
 
@@ -265,9 +265,9 @@ async def settings_callback(callback, state: FSMContext):
 
 @dp.callback_query(F.data == "service:restart")
 async def restart_service(callback):
-    await callback.answer("Перезапускаю сервис…")
+    await callback.answer("🔄 Restarting the service…")
     await callback.message.edit_text(
-        "Запрошен перезапуск Content Manager. Бот скоро подключится снова.",
+        "🔄 Content Manager restart requested. The bot should be back online shortly.",
         parse_mode=None,
     )
     try:
@@ -286,13 +286,13 @@ async def restart_service(callback):
             error = stderr.decode("utf-8", errors="replace").strip()
             logging.error("Service restart request failed: %s", error)
             await callback.message.edit_text(
-                await settings_text("Не удалось перезапустить сервис: " + (error or "sudo/systemctl failed")),
+                await settings_text("❌ Service restart failed: " + (error or "sudo/systemctl failed")),
                 reply_markup=settings_kb(),
             )
     except Exception:
         logging.exception("Could not request service restart")
         await callback.message.edit_text(
-            await settings_text("Не удалось отправить команду перезапуска сервиса."),
+            await settings_text("❌ Could not send the service restart command."),
             reply_markup=settings_kb(),
         )
 
@@ -314,7 +314,7 @@ async def back_to_settings(callback, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(await settings_text(), reply_markup=settings_kb())
     if callback.data == "nav:cancel":
-        await callback.answer("Cancelled.")
+        await callback.answer("❌ Cancelled.")
     else:
         await callback.answer()
 
@@ -324,7 +324,7 @@ async def cancel_command(message, state: FSMContext, bot: Bot):
     updated = await edit_menu(bot, state, await settings_text(), settings_kb())
     await state.clear()
     if not updated:
-        await message.answer("Cancelled.", reply_markup=main_kb())
+        await message.answer("❌ Cancelled.", reply_markup=main_kb())
 
 
 @dp.callback_query(F.data == "provider:toggle")
@@ -333,7 +333,7 @@ async def toggle_provider(callback, state: FSMContext):
     MODEL_CACHE = []
     setv("provider", "anthropic" if get("provider") != "anthropic" else "openai")
     await callback.message.edit_text(await settings_text(), reply_markup=settings_kb())
-    await callback.answer("Provider changed.")
+    await callback.answer("🔌 Provider updated.")
 
 
 @dp.callback_query(F.data.startswith("cfg:"))
@@ -354,7 +354,7 @@ async def configure_setting(callback, state: FSMContext):
         next_state, prompt = prompts[key]
         await begin_input(callback, state, next_state, prompt)
         return
-    await callback.answer("Unknown setting.", show_alert=True)
+    await callback.answer("⚠️ Unknown setting.", show_alert=True)
 
 
 def prompt_file(prompt_id):
@@ -377,8 +377,8 @@ def prompt_library_kb():
             text=preset["title"][:60],
             callback_data=f"prompts:item:{preset['id']}",
         )
-    keyboard.button(text="Create prompt", callback_data="prompts:create")
-    keyboard.button(text="Back to Settings", callback_data="nav:settings")
+    keyboard.button(text="➕ Create Prompt", callback_data="prompts:create")
+    keyboard.button(text="⚙️ Back to Settings", callback_data="nav:settings")
     keyboard.adjust(1)
     return keyboard.as_markup()
 
@@ -387,10 +387,10 @@ def prompt_library_kb():
 async def show_prompt_library(callback, state: FSMContext):
     await state.clear()
     presets = load_prompt_presets()
-    message = "System Message prompts\n\n"
+    message = "📄 *System Message Prompts*\n\n"
     message += "\n".join(item["title"] for item in presets)
     if not presets:
-        message += "No prompts yet. Create the first one."
+        message += "📭 No prompts yet. Create your first prompt below."
     await callback.message.edit_text(
         message, reply_markup=prompt_library_kb(), parse_mode=None
     )
@@ -399,10 +399,10 @@ async def show_prompt_library(callback, state: FSMContext):
 
 def prompt_item_kb(prompt_id):
     keyboard = InlineKeyboardBuilder()
-    keyboard.button(text="View", callback_data=f"prompts:view:{prompt_id}:0")
-    keyboard.button(text="Edit", callback_data=f"prompts:edit:{prompt_id}")
-    keyboard.button(text="Delete", callback_data=f"prompts:delete:{prompt_id}")
-    keyboard.button(text="Back to prompts", callback_data="prompts:list")
+    keyboard.button(text="👁️ View", callback_data=f"prompts:view:{prompt_id}:0")
+    keyboard.button(text="✏️ Edit", callback_data=f"prompts:edit:{prompt_id}")
+    keyboard.button(text="🗑️ Delete", callback_data=f"prompts:delete:{prompt_id}")
+    keyboard.button(text="⬅️ Back to Prompts", callback_data="prompts:list")
     keyboard.adjust(1)
     return keyboard.as_markup()
 
@@ -412,7 +412,7 @@ async def show_prompt_item(callback):
     prompt_id = callback.data.rsplit(":", 1)[1]
     preset = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
     if not preset:
-        await callback.answer("Prompt not found.", show_alert=True)
+        await callback.answer("❌ Prompt not found.", show_alert=True)
         return
     await callback.message.edit_text(
         f"{preset['title']}\n\nPrompt ID: {prompt_id}",
@@ -429,10 +429,10 @@ def prompt_view_page(prompt_id, page):
     page = max(0, min(page, len(chunks) - 1))
     keyboard = InlineKeyboardBuilder()
     if page:
-        keyboard.button(text="← Previous", callback_data=f"prompts:view:{prompt_id}:{page - 1}")
+        keyboard.button(text="⬅️ Previous", callback_data=f"prompts:view:{prompt_id}:{page - 1}")
     if page < len(chunks) - 1:
-        keyboard.button(text="Next →", callback_data=f"prompts:view:{prompt_id}:{page + 1}")
-    keyboard.button(text="Back", callback_data=f"prompts:item:{prompt_id}")
+        keyboard.button(text="Next ➡️", callback_data=f"prompts:view:{prompt_id}:{page + 1}")
+    keyboard.button(text="⬅️ Back", callback_data=f"prompts:item:{prompt_id}")
     keyboard.adjust(2, 1)
     content = f"{preset['title']}\n\n{chunks[page]}"
     if len(chunks) > 1:
@@ -446,11 +446,11 @@ async def view_prompt(callback):
         _, _, prompt_id, raw_page = callback.data.split(":", 3)
         page = int(raw_page)
     except ValueError:
-        await callback.answer("Invalid prompt.", show_alert=True)
+        await callback.answer("⚠️ Invalid prompt.", show_alert=True)
         return
     content, keyboard = prompt_view_page(prompt_id, page)
     if content is None:
-        await callback.answer("Prompt not found.", show_alert=True)
+        await callback.answer("❌ Prompt not found.", show_alert=True)
         return
     await callback.message.edit_text(content, parse_mode=None, reply_markup=keyboard)
     await callback.answer()
@@ -461,7 +461,7 @@ async def edit_prompt(callback, state: FSMContext):
     prompt_id = callback.data.rsplit(":", 1)[1]
     preset = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
     if not preset:
-        await callback.answer("Prompt not found.", show_alert=True)
+        await callback.answer("❌ Prompt not found.", show_alert=True)
         return
     await state.set_state(Form.prompt_name)
     await state.update_data(
@@ -472,9 +472,9 @@ async def edit_prompt(callback, state: FSMContext):
         menu_chat_id=callback.message.chat.id,
     )
     keyboard = InlineKeyboardBuilder()
-    keyboard.button(text="Cancel", callback_data="prompts:list")
+    keyboard.button(text="❌ Cancel", callback_data="prompts:list")
     await callback.message.edit_text(
-        f"Send the prompt name (or the same name to keep it), then the updated text for *{escape_md(preset['title'])}*.",
+        f"✏️ Send the prompt name (or the same name to keep it), then the updated text for *{escape_md(preset['title'])}*.",
         reply_markup=keyboard.as_markup(),
     )
     await callback.answer()
@@ -488,9 +488,9 @@ async def create_prompt(callback, state: FSMContext):
         menu_chat_id=callback.message.chat.id,
     )
     keyboard = InlineKeyboardBuilder()
-    keyboard.button(text="Cancel", callback_data="prompts:list")
+    keyboard.button(text="❌ Cancel", callback_data="prompts:list")
     await callback.message.edit_text(
-        "Send a name for the new prompt. This name will be shown when choosing a prompt for a topic.",
+        "➕ Send a name for the new prompt. It will appear in the prompt selector for each topic.",
         reply_markup=keyboard.as_markup(),
     )
     await callback.answer()
@@ -500,15 +500,15 @@ async def create_prompt(callback, state: FSMContext):
 async def prompt_name_received(message, state: FSMContext, bot: Bot):
     title = (message.text or "").strip()
     if not title:
-        await message.answer("Prompt name cannot be empty. Try again or send /cancel.")
+        await message.answer("⚠️ Prompt name cannot be empty. Try again or send /cancel.")
         return
     await state.update_data(prompt_title=title)
     await state.set_state(Form.prompt_content)
     keyboard = InlineKeyboardBuilder()
-    keyboard.button(text="Cancel", callback_data="prompts:list")
+    keyboard.button(text="❌ Cancel", callback_data="prompts:list")
     await edit_menu(
         bot, state,
-        f"Send the System Message text for *{escape_md(title)}*.",
+        f"📝 Send the System Message text for *{escape_md(title)}*.",
         keyboard.as_markup(),
     )
 
@@ -517,7 +517,7 @@ async def prompt_name_received(message, state: FSMContext, bot: Bot):
 async def prompt_content_received(message, state: FSMContext, bot: Bot):
     content = (message.text or "").strip()
     if not content:
-        await message.answer("Prompt text cannot be empty. Try again or send /cancel.")
+        await message.answer("⚠️ Prompt text cannot be empty. Try again or send /cancel.")
         return
     data = await state.get_data()
     old_prompt_id = data.get("old_prompt_id")
@@ -540,16 +540,16 @@ async def prompt_content_received(message, state: FSMContext, bot: Bot):
                 old_path.unlink()
     except (OSError, ValueError):
         logging.exception("Could not save prompt %s", prompt_id)
-        await message.answer("Could not save the prompt. Please try again.")
+        await message.answer("❌ Could not save the prompt. Please try again.")
         return
     updated = await edit_menu(
         bot, state,
-        f"Prompt *{escape_md(title)}* saved.",
+        f"✅ Prompt *{escape_md(title)}* saved.",
         prompt_item_kb(prompt_id),
     )
     await state.clear()
     if not updated:
-        await message.answer("Prompt saved.", reply_markup=prompt_library_kb())
+        await message.answer("✅ Prompt saved.", reply_markup=prompt_library_kb())
 
 
 @dp.callback_query(F.data.startswith("prompts:delete:"))
@@ -557,11 +557,11 @@ async def confirm_delete_prompt(callback):
     prompt_id = callback.data.rsplit(":", 1)[1]
     preset = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
     if not preset:
-        await callback.answer("Prompt not found.", show_alert=True)
+        await callback.answer("❌ Prompt not found.", show_alert=True)
         return
     keyboard = InlineKeyboardBuilder()
-    keyboard.button(text="Yes, delete", callback_data=f"prompts:delete-confirm:{prompt_id}")
-    keyboard.button(text="Cancel", callback_data=f"prompts:item:{prompt_id}")
+    keyboard.button(text="🗑️ Yes, Delete", callback_data=f"prompts:delete-confirm:{prompt_id}")
+    keyboard.button(text="❌ Cancel", callback_data=f"prompts:item:{prompt_id}")
     keyboard.adjust(1)
     await callback.message.edit_text(
         f"Delete prompt *{escape_md(preset['title'])}*? This cannot be undone.",
@@ -575,24 +575,24 @@ async def delete_prompt(callback):
     prompt_id = callback.data.rsplit(":", 1)[1]
     path = prompt_file(prompt_id)
     if path is None or not path.is_file():
-        await callback.answer("Prompt not found.", show_alert=True)
+        await callback.answer("❌ Prompt not found.", show_alert=True)
         return
     try:
         path.unlink()
     except OSError:
         logging.exception("Could not delete prompt %s", prompt_id)
-        await callback.answer("Could not delete prompt.", show_alert=True)
+        await callback.answer("❌ Could not delete prompt.", show_alert=True)
         return
     await callback.message.edit_text(
-        "Prompt deleted.", reply_markup=prompt_library_kb(), parse_mode=None
+        "🗑️ Prompt deleted.", reply_markup=prompt_library_kb(), parse_mode=None
     )
-    await callback.answer("Deleted.")
+    await callback.answer("🗑️ Deleted.")
 
 
 @dp.message(Command("set_base_url"))
 async def base_command(message, state: FSMContext):
     await state.set_state(Form.base)
-    await message.answer("Send the API Base URL. Send /cancel to abort.")
+    await message.answer("🌐 Send the API Base URL. Send /cancel to cancel.")
 
 
 @dp.message(Form.base)
@@ -603,7 +603,7 @@ async def base_save(message, state: FSMContext, bot: Bot):
 @dp.message(Command("set_api_key"))
 async def key_command(message, state: FSMContext):
     await state.set_state(Form.key)
-    await message.answer("Send API token. Send /cancel to abort.")
+    await message.answer("🔑 Send the API token. Send /cancel to cancel.")
 
 
 @dp.message(Form.key)
@@ -617,10 +617,10 @@ async def model_command(message, state: FSMContext):
     if len(args) == 2 and args[1].strip():
         setv("model", args[1].strip())
         await state.clear()
-        await message.answer("Model saved.", reply_markup=settings_kb())
+        await message.answer("✅ Model saved.", reply_markup=settings_kb())
     else:
         await state.set_state(Form.model)
-        await message.answer("Send model name or use /set_model MODEL_ID. Send /cancel to abort.")
+        await message.answer("🤖 Send the model name or use /set_model MODEL_ID. Send /cancel to cancel.")
 
 
 @dp.message(Form.model)
@@ -635,7 +635,7 @@ async def request_llm(user_prompt, max_tokens=1024, system_message=None):
     if system_message is None:
         system_message = ""
     if not api_key or not model_id:
-        raise ValueError("Configure the API token and model in Settings first.")
+        raise ValueError("⚙️ Configure the API token and model in Settings first.")
 
     if provider == "anthropic":
         async with AsyncAnthropic(
@@ -679,11 +679,11 @@ async def show_models(callback):
     global MODEL_CACHE
     if not get("api_key"):
         await callback.message.edit_text(
-            "Configure the API token first.", reply_markup=settings_kb()
+            "⚙️ Configure the API token first.", reply_markup=settings_kb()
         )
         await callback.answer()
         return
-    await callback.answer("Loading models…")
+    await callback.answer("⏳ Loading models…")
     try:
         if get("provider", "openai") == "anthropic":
             async with AsyncAnthropic(
@@ -699,13 +699,13 @@ async def show_models(callback):
                 page = await client.models.list()
         MODEL_CACHE = sorted({item.id for item in page.data[:100]})
         if not MODEL_CACHE:
-            raise ValueError("The provider returned an empty model list.")
+            raise ValueError("⚠️ The provider returned an empty model list.")
         b = InlineKeyboardBuilder()
         for index, model_id in enumerate(MODEL_CACHE):
-            b.button(text=model_id[:60], callback_data=f"model:set:{index}")
-        b.button(text="Refresh model list", callback_data="models:refresh")
-        b.button(text="Enter model manually", callback_data="model:manual")
-        b.button(text="Back to Model settings", callback_data="cfg:model")
+            b.button(text="🤖 " + model_id[:56], callback_data=f"model:set:{index}")
+        b.button(text="🔄 Refresh Model List", callback_data="models:refresh")
+        b.button(text="✍️ Enter Model Manually", callback_data="model:manual")
+        b.button(text="⬅️ Back to Model Settings", callback_data="cfg:model")
         b.adjust(1)
         await callback.message.edit_text(
             "Select a model. Current model: " + escape_md(get("model") or "not set"),
@@ -714,12 +714,12 @@ async def show_models(callback):
     except Exception as error:
         logging.warning("Model discovery failed: %s", type(error).__name__, exc_info=True)
         b = InlineKeyboardBuilder()
-        b.button(text="Enter model manually", callback_data="model:manual")
-        b.button(text="Retry model list", callback_data="models:refresh")
-        b.button(text="Back to Model settings", callback_data="cfg:model")
+        b.button(text="✍️ Enter Model Manually", callback_data="model:manual")
+        b.button(text="🔁 Retry Model List", callback_data="models:refresh")
+        b.button(text="⬅️ Back to Model Settings", callback_data="cfg:model")
         b.adjust(1)
         await callback.message.edit_text(
-            "Could not load models automatically. Enter the model ID manually or retry.\n\n"
+            "⚠️ Could not load models automatically. Enter the model ID manually or try again.\n\n"
             + escape_md(str(error)[:700]),
             reply_markup=b.as_markup(),
         )
@@ -740,12 +740,12 @@ async def select_model(callback):
     try:
         selected = MODEL_CACHE[int(callback.data.rsplit(":", 1)[1])]
     except (ValueError, IndexError):
-        await callback.answer("Model list expired. Refresh it.", show_alert=True)
+        await callback.answer("⚠️ Model list expired. Please refresh it.", show_alert=True)
         return
     setv("model", selected)
     text, markup = setting_page("model")
     await callback.message.edit_text(text + "\n\nModel saved.", reply_markup=markup)
-    await callback.answer("Model selected.")
+    await callback.answer("✅ Model selected.")
 
 
 def normalize_topic(value):
@@ -777,11 +777,11 @@ async def channels_menu(callback, state: FSMContext):
     b = InlineKeyboardBuilder()
     channels = C.all()
     for item in channels:
-        b.button(text=item["name"][:60], callback_data=f"channel:view:{item.doc_id}")
-    b.button(text="Добавить канал", callback_data="channel:add")
-    b.button(text="Назад к настройкам", callback_data="nav:settings")
+        b.button(text="📢 " + item["name"][:56], callback_data=f"channel:view:{item.doc_id}")
+    b.button(text="➕ Add Channel", callback_data="channel:add")
+    b.button(text="⚙️ Back to Settings", callback_data="nav:settings")
     b.adjust(1)
-    text = "Каналы публикации" if channels else "Каналы публикации\nСписок пока пуст."
+    text = "📢 Publishing Channels" if channels else "📢 Publishing Channels\n📭 No channels added yet."
     await callback.message.edit_text(text, reply_markup=b.as_markup(), parse_mode=None)
     await callback.answer()
 
@@ -793,8 +793,8 @@ async def channel_add(callback, state: FSMContext):
         channels_menu_chat_id=callback.message.chat.id,
     )
     b = InlineKeyboardBuilder()
-    b.button(text="Отмена", callback_data="channels")
-    await callback.message.edit_text("Отправьте @username публичного канала или числовой chat_id (например, -1001234567890).", reply_markup=b.as_markup(), parse_mode=None)
+    b.button(text="❌ Cancel", callback_data="channels")
+    await callback.message.edit_text("📢 Send the @username of a public channel or its numeric chat_id (e.g. -1001234567890).", reply_markup=b.as_markup(), parse_mode=None)
     await callback.answer()
 
 @dp.message(Form.channel_entry)
@@ -804,8 +804,8 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
         channel_ref.startswith("@") or re.fullmatch(r"-?[0-9]+", channel_ref)
     ):
         await message.answer(
-            "Отправьте только @username публичного канала или числовой chat_id "
-            "(например, -1001234567890). Название вводить не нужно."
+            "Send only the @username of a public channel or its numeric chat_id "
+            "(e.g. -1001234567890). You do not need to enter the channel title."
         )
         return
 
@@ -815,13 +815,13 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
     except Exception as error:
         logging.info("Could not resolve publishing channel %r: %s", channel_ref, error)
         await message.answer(
-            "Не удалось найти канал. Проверьте @username или числовой chat_id. "
-            "Для приватного канала используйте chat_id."
+            "❌ Could not find the channel. Check the @username or numeric chat_id. "
+            "For a private channel, use its chat_id."
         )
         return
 
     if chat.type != "channel":
-        await message.answer("Указанный адрес ведёт не на канал Telegram.")
+        await message.answer("⚠️ The supplied identifier does not point to a Telegram channel.")
         return
 
     try:
@@ -829,23 +829,23 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
     except Exception as error:
         logging.info("Could not inspect bot membership in channel %s: %s", chat.id, error)
         await message.answer(
-            "Не удалось проверить права бота в канале. Добавьте бота в канал "
-            "администратором и попробуйте снова."
+            "❌ Could not verify the bot's permissions in this channel. Add the bot to the channel "
+            "as an administrator and try again."
         )
         return
 
     if bot_member.status not in {"administrator", "creator"}:
         await message.answer(
-            "Бот не является администратором этого канала. Добавьте его "
-            "администратором с правом публикации сообщений."
+            "⚠️ The bot is not an administrator in this channel. Add it "
+            "as an administrator with permission to post messages."
         )
         return
     if bot_member.status == "administrator" and not getattr(
         bot_member, "can_post_messages", False
     ):
         await message.answer(
-            "У бота нет права публиковать сообщения в этом канале. "
-            "Включите разрешение «Публикация сообщений» в правах администратора."
+            "⚠️ The bot does not have permission to post in this channel. "
+            "Enable the 'Post Messages' permission in the bot's administrator rights."
         )
         return
 
@@ -871,11 +871,11 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
     channels = C.all()
     keyboard = InlineKeyboardBuilder()
     for item in channels:
-        keyboard.button(text=item["name"][:60], callback_data=f"channel:view:{item.doc_id}")
-    keyboard.button(text="Добавить канал", callback_data="channel:add")
-    keyboard.button(text="Назад к настройкам", callback_data="nav:settings")
+        keyboard.button(text="📢 " + item["name"][:56], callback_data=f"channel:view:{item.doc_id}")
+    keyboard.button(text="➕ Add Channel", callback_data="channel:add")
+    keyboard.button(text="⚙️ Back to Settings", callback_data="nav:settings")
     keyboard.adjust(1)
-    menu_text = f"Канал «{channel_name}» сохранён.\n\nКаналы публикации"
+    menu_text = f"✅ Channel '{channel_name}' saved.\n\n📢 Publishing Channels"
     try:
         if menu_message_id and menu_chat_id:
             await bot.edit_message_text(
@@ -890,7 +890,7 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
     except Exception:
         logging.exception("Could not return to publishing channels menu")
         await message.answer(
-            f"Канал «{channel_name}» сохранён.",
+            f"✅ Channel '{channel_name}' saved.",
             reply_markup=keyboard.as_markup(),
             parse_mode=None,
         )
@@ -900,11 +900,11 @@ async def channel_view(callback):
     doc_id = int(callback.data.rsplit(":", 1)[1])
     item = C.get(doc_id=doc_id)
     if not item:
-        await callback.answer("Канал не найден.", show_alert=True)
+        await callback.answer("❌ Channel not found.", show_alert=True)
         return
     b = InlineKeyboardBuilder()
-    b.button(text="Удалить канал", callback_data=f"channel:delete:{doc_id}")
-    b.button(text="Назад к каналам", callback_data="channels")
+    b.button(text="🗑️ Remove Channel", callback_data=f"channel:delete:{doc_id}")
+    b.button(text="⬅️ Back to Channels", callback_data="channels")
     b.adjust(1)
     await callback.message.edit_text(f"{item['name']}\n{item['chat_id']}", reply_markup=b.as_markup(), parse_mode=None)
     await callback.answer()
@@ -913,26 +913,26 @@ async def channel_view(callback):
 async def channel_delete(callback):
     doc_id = int(callback.data.rsplit(":", 1)[1])
     C.remove(doc_ids=[doc_id])
-    await callback.answer("Канал удалён.")
+    await callback.answer("🗑️ Channel removed.")
     b = InlineKeyboardBuilder()
     for item in C.all():
-        b.button(text=item["name"][:60], callback_data=f"channel:view:{item.doc_id}")
-    b.button(text="Добавить канал", callback_data="channel:add")
-    b.button(text="Назад к настройкам", callback_data="nav:settings")
+        b.button(text="📢 " + item["name"][:56], callback_data=f"channel:view:{item.doc_id}")
+    b.button(text="➕ Add Channel", callback_data="channel:add")
+    b.button(text="⚙️ Back to Settings", callback_data="nav:settings")
     b.adjust(1)
-    await callback.message.edit_text("Каналы публикации", reply_markup=b.as_markup(), parse_mode=None)
+    await callback.message.edit_text("📢 Publishing Channels", reply_markup=b.as_markup(), parse_mode=None)
 
 @dp.callback_query(F.data == "test_llm")
 async def test_llm(callback):
-    await callback.answer("Testing LLM connection…")
+    await callback.answer("🧪 Testing AI provider connection…")
     try:
         answer = await request_llm("Reply with OK.", max_tokens=1024)
-        result = "LLM connection successful." + (
+        result = "✅ AI provider connection successful." + (
             "\nResponse: " + escape_md(answer) if answer else "\nThe model returned an empty response."
         )
     except Exception as error:
         logging.exception("LLM connection test failed")
-        result = "LLM connection failed: " + escape_md(str(error)[:900])
+        result = "❌ AI provider connection failed: " + escape_md(str(error)[:900])
     await callback.message.edit_text(await settings_text(result), reply_markup=settings_kb())
 
 
@@ -945,14 +945,14 @@ def published_topics_page(page=0):
     current = entries[start:start + page_size]
 
     if not entries:
-        text = "Опубликованных тем пока нет."
+        text = "📭 No published topics yet."
     else:
-        lines = [f"Опубликованные темы · {len(entries)}", ""]
+        lines = [f"📚 Published Topics · {len(entries)}", ""]
         for index, item in enumerate(current, start=start + 1):
-            topic = str(item.get("topic", "Без названия")).replace("\n", " ")
+            topic = str(item.get("topic", "Untitled")).replace("\n", " ")
             if len(topic) > 220:
                 topic = topic[:217] + "..."
-            channel = item.get("channel_name") or item.get("channel_id") or "канал не указан"
+            channel = item.get("channel_name") or item.get("channel_id") or "channel not specified"
             published_at = item.get("published_at", "")
             try:
                 published_at = published_at.replace("T", " ")[:16]
@@ -965,13 +965,13 @@ def published_topics_page(page=0):
 
     b = InlineKeyboardBuilder()
     if page > 0:
-        b.button(text="← Назад", callback_data=f"published:list:{page - 1}")
+        b.button(text="⬅️ Previous", callback_data=f"published:list:{page - 1}")
     if page < total_pages - 1:
-        b.button(text="Вперёд →", callback_data=f"published:list:{page + 1}")
-    b.button(text="В главное меню", callback_data="home")
+        b.button(text="Next ➡️", callback_data=f"published:list:{page + 1}")
+    b.button(text="🏠 Main Menu", callback_data="home")
     b.adjust(2, 1)
     if total_pages > 1:
-        text += f"\n\nСтраница {page + 1}/{total_pages}"
+        text += f"\n\n📄 Page {page + 1}/{total_pages}"
     return text, b.as_markup()
 
 
@@ -995,32 +995,32 @@ def drafts_page(page=0):
     current = entries[start:start + page_size]
 
     status_labels = {
-        "selecting_prompt": "выбор промта",
-        "draft": "готов",
-        "failed": "ошибка",
-        "generating": "генерация",
-        "checking": "проверка",
+        "selecting_prompt": "📝 choosing prompt",
+        "draft": "✅ ready",
+        "failed": "❌ failed",
+        "generating": "⏳ generating",
+        "checking": "🔎 checking",
     }
     if not entries:
-        text = "Черновиков пока нет."
+        text = "📭 No drafts yet."
     else:
-        text = f"Черновики · {len(entries)}\n\nВыберите тему:"
+        text = f"📝 Drafts · {len(entries)}\n\n📌 Choose a topic:"
 
     keyboard = InlineKeyboardBuilder()
     for item in current:
-        topic = " ".join(str(item.get("topic", "Без названия")).split())
+        topic = " ".join(str(item.get("topic", "Untitled")).split())
         if len(topic) > 48:
             topic = topic[:45] + "..."
-        status = status_labels.get(item.get("status"), item.get("status", "неизвестно"))
-        keyboard.button(text=f"{status}: {topic}", callback_data=f"drafts:view:{item.doc_id}")
+        status = status_labels.get(item.get("status"), item.get("status", "unknown"))
+        keyboard.button(text=f"{status} · {topic}", callback_data=f"drafts:view:{item.doc_id}")
     if page > 0:
-        keyboard.button(text="← Назад", callback_data=f"drafts:list:{page - 1}")
+        keyboard.button(text="⬅️ Previous", callback_data=f"drafts:list:{page - 1}")
     if page < total_pages - 1:
-        keyboard.button(text="Вперёд →", callback_data=f"drafts:list:{page + 1}")
-    keyboard.button(text="В главное меню", callback_data="home")
+        keyboard.button(text="Next ➡️", callback_data=f"drafts:list:{page + 1}")
+    keyboard.button(text="🏠 Main Menu", callback_data="home")
     keyboard.adjust(1)
     if entries and total_pages > 1:
-        text += f"\n\nСтраница {page + 1}/{total_pages}"
+        text += f"\n\n📄 Page {page + 1}/{total_pages}"
     return text, keyboard.as_markup()
 
 
@@ -1040,19 +1040,19 @@ async def open_saved_draft(callback, bot: Bot):
     try:
         post_id = int(callback.data.rsplit(":", 1)[1])
     except (ValueError, IndexError):
-        await callback.answer("Некорректный черновик.", show_alert=True)
+        await callback.answer("⚠️ Invalid draft.", show_alert=True)
         return
     post = P.get(doc_id=post_id)
     if not post:
-        await callback.answer("Черновик уже удалён.", show_alert=True)
+        await callback.answer("⚠️ This draft has already been deleted.", show_alert=True)
         return
 
-    page_match = re.search(r"Страница (\d+)/", callback.message.text or "")
+    page_match = re.search(r"Page (\d+)/", callback.message.text or "")
     menu_page = int(page_match.group(1)) - 1 if page_match else 0
     status = post.get("status", "draft")
     if status == "selecting_prompt":
         sent = await callback.message.answer(
-            f"Тема получена:\n{post.get('topic', 'Без названия')}\n\nВыберите System Message для генерации:",
+            f"📥 Topic received:\n{post.get('topic', 'Untitled')}\n\n📄 Choose a System Message for generation:",
             reply_markup=prompt_selection_kb(post_id),
             parse_mode=None,
         )
@@ -1070,7 +1070,7 @@ async def open_saved_draft(callback, bot: Bot):
         return
     if status == "generating":
         await callback.message.answer(
-            f"Сейчас идёт генерация.\n\nТема: {post.get('topic', 'Без названия')}",
+            f"⏳ Generation is in progress.\n\nTopic: {post.get('topic', 'Untitled')}",
             parse_mode=None,
         )
         await callback.answer()
@@ -1079,20 +1079,20 @@ async def open_saved_draft(callback, bot: Bot):
         duplicate_topic = post.get("duplicate_topic")
         if duplicate_topic:
             keyboard = InlineKeyboardBuilder()
-            keyboard.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
-            keyboard.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
+            keyboard.button(text="✅ Yes, Continue", callback_data=f"dup:yes:{post_id}")
+            keyboard.button(text="❌ No, Cancel", callback_data=f"dup:no:{post_id}")
             keyboard.adjust(1)
             rendered = (
-                "Похоже, похожая тема уже публиковалась.\n"
-                f"Предыдущая тема: {duplicate_topic}\n"
-                f"Сходство: {post.get('duplicate_score', 0):.0%}"
-                + (f"\nКанал: {post['duplicate_channel']}" if post.get("duplicate_channel") else "")
-                + "\nВсё равно сгенерировать пост?"
+                "⚠️ A similar topic may have been published before.\n"
+                f"Previous topic: {duplicate_topic}\n"
+                f"Similarity: {post.get('duplicate_score', 0):.0%}"
+                + (f"\nChannel: {post['duplicate_channel']}" if post.get("duplicate_channel") else "")
+                + "\nGenerate the post anyway?"
             )
         else:
-            rendered = f"Запрос ещё проходит проверку.\n\nТема: {post.get('topic', 'Без названия')}"
+            rendered = f"🔎 The request is still being checked.\n\nTopic: {post.get('topic', 'Untitled')}"
             keyboard = InlineKeyboardBuilder()
-            keyboard.button(text="Отмена", callback_data=f"draft:cancel:{post_id}")
+            keyboard.button(text="❌ Cancel", callback_data=f"draft:cancel:{post_id}")
         chat_id = post.get("draft_chat_id")
         message_id = post.get("draft_message_id")
         sent = None
@@ -1123,16 +1123,16 @@ async def open_saved_draft(callback, bot: Bot):
 
     keyboard = InlineKeyboardBuilder()
     if post.get("content"):
-        keyboard.button(text="Опубликовать", callback_data=f"pub:{post_id}")
-        keyboard.button(text="Перегенерить", callback_data=f"regen:{post_id}")
-        rendered = f"*{escape_md(post.get('topic', 'Без названия'))}*\n\n{post['content']}"
+        keyboard.button(text="📢 Publish", callback_data=f"pub:{post_id}")
+        keyboard.button(text="🔄 Regenerate", callback_data=f"regen:{post_id}")
+        rendered = f"*{escape_md(post.get('topic', 'Untitled'))}*\n\n{post['content']}"
     else:
-        keyboard.button(text="Перегенерить", callback_data=f"regen:{post_id}")
+        keyboard.button(text="🔄 Regenerate", callback_data=f"regen:{post_id}")
         rendered = (
-            f"Ошибка генерации\n\n*{escape_md(post.get('topic', 'Без названия'))}*"
-            "\n\nУ этого черновика пока нет текста. Можно запустить генерацию повторно."
+            f"❌ Generation failed\n\n*{escape_md(post.get('topic', 'Untitled'))}*"
+            "\n\nThis draft has no content yet. You can try generating it again."
         )
-    keyboard.button(text="Отмена", callback_data=f"draft:cancel:{post_id}")
+    keyboard.button(text="❌ Cancel", callback_data=f"draft:cancel:{post_id}")
     keyboard.adjust(2, 1)
 
     chat_id = post.get("draft_chat_id")
@@ -1150,7 +1150,7 @@ async def open_saved_draft(callback, bot: Bot):
         try:
             sent = await callback.message.answer(rendered, reply_markup=keyboard.as_markup())
         except TelegramBadRequest:
-            plain = f"{post.get('topic', 'Без названия')}\n\n{post.get('content') or 'Ошибка генерации. Запустите генерацию повторно.'}"
+            plain = f"{post.get('topic', 'Untitled')}\n\n{post.get('content') or '❌ Generation failed. Please try again.'}"
             sent = await callback.message.answer(
                 plain, parse_mode=None, reply_markup=keyboard.as_markup()
             )
@@ -1169,9 +1169,9 @@ async def open_saved_draft(callback, bot: Bot):
 
 async def deliver_generated_post(message, post_id, content, topic, edit=False):
     b = InlineKeyboardBuilder()
-    b.button(text="Опубликовать", callback_data=f"pub:{post_id}")
-    b.button(text="Перегенерить", callback_data=f"regen:{post_id}")
-    b.button(text="Отмена", callback_data=f"draft:cancel:{post_id}")
+    b.button(text="📢 Publish", callback_data=f"pub:{post_id}")
+    b.button(text="🔄 Regenerate", callback_data=f"regen:{post_id}")
+    b.button(text="❌ Cancel", callback_data=f"draft:cancel:{post_id}")
     b.adjust(2, 1)
     rendered = f"*{escape_md(topic)}*\n\n{content}"
     try:
@@ -1185,7 +1185,7 @@ async def deliver_generated_post(message, post_id, content, topic, edit=False):
 async def generate_post_for_record(message, post_id, edit=False):
     post = P.get(doc_id=post_id)
     if not post:
-        await message.answer("Запрос на генерацию не найден.")
+        await message.answer("❌ Generation request not found.")
         return
     attempts = list(post.get("attempts", []))
     if post.get("content") and (not attempts or attempts[-1] != post["content"]):
@@ -1212,7 +1212,7 @@ async def generate_post_for_record(message, post_id, edit=False):
         prompt, max_tokens=1024, system_message=post.get("system_message", get("system_message"))
     )
     if not content:
-        raise ValueError("The model returned an empty response.")
+        raise ValueError("⚠️ The model returned an empty response.")
     P.update({"content": content, "status": "draft"}, doc_ids=[post_id])
     await deliver_generated_post(message, post_id, content, post["topic"], edit=edit)
 
@@ -1225,7 +1225,7 @@ def prompt_selection_kb(post_id):
             text=preset["title"][:60],
             callback_data=f"prompt:choose:{post_id}:{index}",
         )
-    keyboard.button(text="Отмена", callback_data=f"draft:cancel:{post_id}")
+    keyboard.button(text="❌ Cancel", callback_data=f"draft:cancel:{post_id}")
     keyboard.adjust(1)
     return keyboard.as_markup()
 
@@ -1233,7 +1233,7 @@ def prompt_selection_kb(post_id):
 async def continue_after_prompt_selection(callback, post_id, system_message, prompt_id, prompt_title):
     post = P.get(doc_id=post_id)
     if not post:
-        await callback.answer("Запрос уже удалён.", show_alert=True)
+        await callback.answer("⚠️ This request has already been deleted.", show_alert=True)
         return
     P.update(
         {
@@ -1246,8 +1246,8 @@ async def continue_after_prompt_selection(callback, post_id, system_message, pro
     duplicate = find_duplicate_topic(post["topic"])
     if duplicate:
         keyboard = InlineKeyboardBuilder()
-        keyboard.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
-        keyboard.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
+        keyboard.button(text="✅ Yes, Continue", callback_data=f"dup:yes:{post_id}")
+        keyboard.button(text="❌ No, Cancel", callback_data=f"dup:no:{post_id}")
         keyboard.adjust(1)
         P.update(
             {
@@ -1259,10 +1259,10 @@ async def continue_after_prompt_selection(callback, post_id, system_message, pro
             doc_ids=[post_id],
         )
         rendered = (
-            "Похоже, похожая тема уже публиковалась.\n"
-            f"Предыдущая тема: {duplicate['topic']}\nСходство: {duplicate['score']:.0%}"
-            + (f"\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
-            + "\nВсё равно сгенерировать пост?"
+            "⚠️ A similar topic may have been published before.\n"
+            f"Previous topic: {duplicate['topic']}\nSimilarity: {duplicate['score']:.0%}"
+            + (f"\nChannel: {duplicate['channel']}" if duplicate.get("channel") else "")
+            + "\nGenerate the post anyway?"
         )
         sent = await callback.message.edit_text(
             rendered, reply_markup=keyboard.as_markup(), parse_mode=None
@@ -1271,13 +1271,13 @@ async def continue_after_prompt_selection(callback, post_id, system_message, pro
             {"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id},
             doc_ids=[post_id],
         )
-        await callback.answer("Промт выбран.")
+        await callback.answer("✅ Prompt selected.")
         return
 
     P.update({"status": "draft"}, doc_ids=[post_id])
-    await callback.answer("Промт выбран. Генерирую…")
+    await callback.answer("✅ Prompt selected. ⏳ Generating…")
     try:
-        await callback.message.edit_text("Готовлю публикацию…", parse_mode=None)
+        await callback.message.edit_text("✍️ Preparing your post…", parse_mode=None)
         await generate_post_for_record(callback.message, post_id, edit=True)
     except Exception as error:
         logging.exception("Post generation failed")
@@ -1290,7 +1290,7 @@ async def continue_after_prompt_selection(callback, post_id, system_message, pro
             doc_ids=[post_id],
         )
         await callback.message.edit_text(
-            "Ошибка генерации: " + escape_md(str(error)[:1000]),
+            "❌ Generation failed: " + escape_md(str(error)[:1000]),
             parse_mode=None,
         )
 
@@ -1307,7 +1307,7 @@ async def choose_generation_prompt(callback):
             item for item in load_prompt_presets() if item["id"] == prompt_id
         )
     except (ValueError, IndexError, StopIteration):
-        await callback.answer("Промт не найден. Откройте выбор ещё раз.", show_alert=True)
+        await callback.answer("❌ Prompt not found. Please reopen the prompt selector.", show_alert=True)
         return
     await continue_after_prompt_selection(
         callback, post_id, preset["content"], preset["id"], preset["title"]
@@ -1320,7 +1320,7 @@ async def incoming_topic(message):
     if not topic:
         return
     if not get("api_key") or not get("model"):
-        await message.answer("Сначала настройте провайдера, API-токен и модель в Settings.")
+        await message.answer("⚙️ Set up your AI provider, API token, and model in Settings first.")
         return
     if not load_prompt_presets():
         await message.answer(
@@ -1338,7 +1338,7 @@ async def incoming_topic(message):
         }
     )
     sent = await message.answer(
-        f"Тема получена:\n{topic}\n\nВыберите System Message для генерации:",
+        f"📥 Topic received:\n{topic}\n\n📄 Choose a System Message for generation:",
         reply_markup=prompt_selection_kb(post_id),
         parse_mode=None,
     )
@@ -1353,28 +1353,28 @@ async def duplicate_decision(callback):
     post_id = int(raw_id)
     post = P.get(doc_id=post_id)
     if not post:
-        await callback.answer("Запрос не найден.", show_alert=True)
+        await callback.answer("❌ Request not found.", show_alert=True)
         return
     if decision == "no":
         P.remove(doc_ids=[post_id])
-        await callback.message.edit_text("Запрос отменён. Отправьте новую тему.", parse_mode=None)
-        await callback.answer("Отменено.")
+        await callback.message.edit_text("❌ Request cancelled. Send a new topic when ready.", parse_mode=None)
+        await callback.answer("❌ Cancelled.")
         return
-    await callback.answer("Генерирую…")
+    await callback.answer("⏳ Generating…")
     try:
-        await callback.message.edit_text("Повтор подтверждён. Готовлю публикацию…", parse_mode=None)
+        await callback.message.edit_text("✅ Confirmed. ✍️ Preparing your post…", parse_mode=None)
         await generate_post_for_record(callback.message, post_id, edit=True)
     except Exception as error:
         logging.exception("Confirmed duplicate generation failed")
         P.update({"status": "failed"}, doc_ids=[post_id])
-        await callback.message.answer("Ошибка генерации: " + escape_md(str(error)[:1000]))
+        await callback.message.answer("❌ Generation failed: " + escape_md(str(error)[:1000]))
 
 @dp.callback_query(F.data.startswith("draft:cancel:"))
 async def cancel_draft(callback, bot: Bot):
     post_id = int(callback.data.rsplit(":", 1)[1])
     post = P.get(doc_id=post_id)
     if not post:
-        await callback.answer("Черновик уже удалён.")
+        await callback.answer("⚠️ This draft has already been deleted.")
         return
     P.remove(doc_ids=[post_id])
     try:
@@ -1404,7 +1404,7 @@ async def cancel_draft(callback, bot: Bot):
             )
         except Exception:
             logging.info("Could not refresh the drafts menu after cancellation")
-    await callback.answer("Тема и черновик удалены.")
+    await callback.answer("🗑️ Topic and draft deleted.")
 
 
 @dp.callback_query(F.data.startswith("regen:"))
@@ -1412,44 +1412,44 @@ async def regenerate_post(callback):
     post_id = int(callback.data.split(":")[1])
     post = P.get(doc_id=post_id)
     if not post or post.get("status") == "published":
-        await callback.answer("Этот черновик нельзя перегенерировать.", show_alert=True)
+        await callback.answer("⚠️ This draft cannot be regenerated.", show_alert=True)
         return
     if post.get("status") == "generating":
-        await callback.answer("Генерация уже выполняется.", show_alert=True)
+        await callback.answer("⏳ Generation is already in progress.", show_alert=True)
         return
-    await callback.answer("Перегенерирую…")
+    await callback.answer("🔄 Regenerating…")
     try:
         await generate_post_for_record(callback.message, post_id, edit=True)
     except Exception as error:
         logging.exception("Post regeneration failed")
         P.update({"status": "failed"}, doc_ids=[post_id])
-        await callback.message.answer("Ошибка повторной генерации: " + escape_md(str(error)[:1000]))
+        await callback.message.answer("❌ Regeneration failed: " + escape_md(str(error)[:1000]))
 
 @dp.callback_query(F.data.startswith("pub:"))
 async def choose_publish_channel(callback):
     post_id = int(callback.data.split(":")[1])
     post = P.get(doc_id=post_id)
     if not post or post.get("status") == "published":
-        await callback.answer("Пост не найден или уже опубликован.", show_alert=True)
+        await callback.answer("⚠️ Post not found or already published.", show_alert=True)
         return
     if not post.get("content"):
-        await callback.answer("В черновике пока нет текста для публикации.", show_alert=True)
+        await callback.answer("⚠️ This draft has no content to publish yet.", show_alert=True)
         return
     channels = C.all()
     if not channels:
-        await callback.answer("Сначала добавьте каналы в настройках.", show_alert=True)
+        await callback.answer("⚙️ Add a publishing channel in Settings first.", show_alert=True)
         return
     b = InlineKeyboardBuilder()
     for channel in channels:
-        b.button(text=channel["name"][:60], callback_data=f"pubto:{post_id}:{channel.doc_id}")
-    b.button(text="Отмена", callback_data=f"pubcancel:{post_id}")
+        b.button(text="📢 " + channel["name"][:56], callback_data=f"pubto:{post_id}:{channel.doc_id}")
+    b.button(text="❌ Cancel", callback_data=f"pubcancel:{post_id}")
     b.adjust(1)
-    await callback.message.answer("Выберите канал для публикации:", reply_markup=b.as_markup())
+    await callback.message.answer("📢 Choose a channel to publish to:", reply_markup=b.as_markup())
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("pubcancel:"))
 async def cancel_publish(callback):
-    await callback.message.edit_text("Публикация отменена.", parse_mode=None)
+    await callback.message.edit_text("❌ Publishing cancelled.", parse_mode=None)
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("pubto:"))
@@ -1458,7 +1458,7 @@ async def publish_generated(callback, bot: Bot):
     post_id, channel_doc_id = int(raw_post_id), int(raw_channel_id)
     post, channel = P.get(doc_id=post_id), C.get(doc_id=channel_doc_id)
     if not post or not channel or post.get("status") == "published":
-        await callback.answer("Пост или канал не найден, либо пост уже опубликован.", show_alert=True)
+        await callback.answer("⚠️ Post or channel not found, or the post has already been published.", show_alert=True)
         return
     try:
         try:
@@ -1491,11 +1491,11 @@ async def publish_generated(callback, bot: Bot):
                     message_id,
                     chat_id,
                 )
-        await callback.answer("Опубликовано.")
+        await callback.answer("✅ Published successfully.")
     except Exception as error:
         logging.exception("Publishing generated post failed")
-        await callback.answer("Не удалось опубликовать. Проверьте логи.", show_alert=True)
-        await callback.message.answer("Ошибка публикации: " + escape_md(str(error)[:900]))
+        await callback.answer("❌ Publishing failed. Check the service logs.", show_alert=True)
+        await callback.message.answer("❌ Publishing error: " + escape_md(str(error)[:900]))
 
 
 async def main():
