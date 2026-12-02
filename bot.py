@@ -135,7 +135,7 @@ def token_label():
 async def settings_text(extra=None):
     provider = "Anthropic" if get("provider") == "anthropic" else "OpenAI-compatible"
     lines = [
-        "*Settings*",
+        "⚙️ *Settings*",
         "🔌 Provider: " + escape_md(provider),
         "🌐 Base URL: " + escape_md(get("base_url") or "not set"),
         "🔑 API token: " + escape_md(token_label()),
@@ -152,7 +152,7 @@ async def settings_text(extra=None):
 def settings_kb():
     b = InlineKeyboardBuilder()
     b.button(
-        text="🔌 Provider: " ("Anthropic" if get("provider") == "anthropic" else "OpenAI-compatible"),
+        text="🔌 Provider: " + ("Anthropic" if get("provider") == "anthropic" else "OpenAI-compatible"),
         callback_data="provider:toggle",
     )
     b.button(text="🌐 Base URL", callback_data="cfg:base")
@@ -169,7 +169,7 @@ def settings_kb():
 
 def setting_page(key):
     labels = {
-        "base": "API Base URL", "key": "API Token", "model": "Model",
+        "base": "🌐 API Base URL", "key": "🔑 API Token", "model": "🤖 Model",
     }
     values = {
         "base": get("base_url") or "not set",
@@ -214,7 +214,7 @@ async def begin_input(callback, state, state_value, prompt):
     b = InlineKeyboardBuilder()
     b.button(text="❌ Cancel", callback_data="nav:cancel")
     await callback.message.edit_text(
-        prompt + "\n\nSend /cancel to abort.", reply_markup=b.as_markup()
+        prompt + "\n\nSend /cancel to cancel.", reply_markup=b.as_markup()
     )
     await callback.answer()
 
@@ -231,18 +231,18 @@ async def save_setting(message, state, key, label, bot):
         except Exception:
             logging.warning("Could not delete API token message")
     text, markup = setting_page(key)
-    updated = await edit_menu(bot, state, text + "\n\n" + label + " saved.", markup)
+    updated = await edit_menu(bot, state, text + "\n\n✅ " + label + " saved.", markup)
     await state.clear()
     if not updated:
-        await message.answer(label + " saved.", reply_markup=settings_kb())
+        await message.answer("✅ " + label + " saved.", reply_markup=settings_kb())
 
 
 @dp.message(Command("start", "help"))
 async def start(message):
     await message.answer(
-        "*Content Manager* — Telegram-only AI content assistant.\n\n"
-        "Configure the System Message, LLM and publishing channels in Settings. "
-        "Send a topic as a message to generate a post.",
+        "🤖 *Content Manager* — Telegram-only AI content assistant.\n\n"
+        "⚙️ Configure your prompts, AI provider, and publishing channels in Settings. "
+        "💬 Send a topic as a message to generate a post.",
         reply_markup=main_kb(),
     )
 
