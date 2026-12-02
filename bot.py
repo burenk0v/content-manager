@@ -874,11 +874,49 @@ async def open_saved_draft(callback, bot: Bot):
         return
 
     status = post.get("status", "draft")
-    if status in {"generating", "checking"}:
-        label = "Сейчас идёт генерация." if status == "generating" else "Запрос ещё проходит проверку."
+    if status == "generating":
         await callback.message.answer(
-            f"{label}\n\nТема: {post.get('topic', 'Без названия')}",
+            f"Сейчас идёт генерация.\\n\\nТема: {post.get('topic', 'Без названия')}",
             parse_mode=None,
+        )
+        await callback.answer()
+        return
+    if status == "checking":
+        duplicate_topic = post.get("duplicate_topic")
+        if duplicate_topic:
+            keyboard = InlineKeyboardBuilder()
+            keyboard.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
+            keyboard.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
+            keyboard.adjust(1)
+            rendered = (
+                "Похоже, похожая тема уже публиковалась.\\n"
+                f"Предыдущая тема: {duplicate_topic}\\n"
+                f"Сходство: {post.get('duplicate_score', 0):.0%}"
+                + (f"\\nКанал: {post['duplicate_channel']}" if post.get("duplicate_channel") else "")
+                + "\\nВсё равно сгенерировать пост?"
+            )
+        else:
+            rendered = f"Запрос ещё проходит проверку.\\n\\nТема: {post.get('topic', 'Без названия')}"
+            keyboard = InlineKeyboardBuilder()
+            keyboard.button(text="Отмена", callback_data=f"draft:cancel:{post_id}")
+        chat_id = post.get("draft_chat_id")
+        message_id = post.get("draft_message_id")
+        sent = None
+        if chat_id and message_id:
+            try:
+                sent = await bot.edit_message_text(
+                    rendered, chat_id=chat_id, message_id=message_id,
+                    reply_markup=keyboard.as_markup(), parse_mode=None,
+                )
+            except TelegramBadRequest:
+                sent = None
+        if sent is None:
+            sent = await callback.message.answer(
+                rendered, reply_markup=keyboard.as_markup(), parse_mode=None
+            )
+        P.update(
+            {"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id},
+            doc_ids=[post_id],
         )
         await callback.answer()
         return
@@ -985,11 +1023,23 @@ async def incoming_topic(message):
         b.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
         b.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
         b.adjust(1)
-        await message.answer(
-            "Похоже, похожая тема уже публиковалась.\n"
-            f"Предыдущая тема: {duplicate['topic']}\nСходство: {duplicate['score']:.0%}"
-            + (f"\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
-            + "\nВсё равно сгенерировать пост?", reply_markup=b.as_markup(), parse_mode=None
+        P.update(
+            {
+                "duplicate_topic": duplicate["topic"],
+                "duplicate_score": duplicate["score"],
+                "duplicate_channel": duplicate.get("channel", ""),
+            },
+            doc_ids=[post_id],
+        )
+        prompt_message = await message.answer(
+            "Похоже, похожая тема уже публиковалась.\\n"
+            f"Предыдущая тема: {duplicate['topic']}\\nСходство: {duplicate['score']:.0%}"
+            + (f"\\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
+            + "\\nВсё равно сгенерировать пост?", reply_markup=b.as_markup(), parse_mode=None
+        )
+        P.update(
+            {"draft_chat_id": prompt_message.chat.id, "draft_message_id": prompt_message.message_id},
+            doc_ids=[post_id],
         )
         return
     status = await message.answer("Готовлю публикацию…")
@@ -997,7 +1047,14 @@ async def incoming_topic(message):
         await generate_post_for_record(status, post_id, edit=True)
     except Exception as error:
         logging.exception("Post generation failed")
-        P.update({"status": "failed"}, doc_ids=[post_id])
+        P.update(
+            {
+                "status": "failed",
+                "draft_chat_id": status.chat.id,
+                "draft_message_id": status.message_id,
+            },
+            doc_ids=[post_id],
+        )
         try:
             await status.edit_text("Ошибка генерации: " + escape_md(str(error)[:1000]))
         except TelegramBadRequest:
