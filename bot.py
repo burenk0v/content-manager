@@ -650,7 +650,7 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
     keyboard.button(text="Добавить канал", callback_data="channel:add")
     keyboard.button(text="Назад к настройкам", callback_data="nav:settings")
     keyboard.adjust(1)
-    menu_text = f"Канал «{channel_name}» сохранён.\\n\\nКаналы публикации"
+    menu_text = f"Канал «{channel_name}» сохранён.\n\nКаналы публикации"
     try:
         if menu_message_id and menu_chat_id:
             await bot.edit_message_text(
