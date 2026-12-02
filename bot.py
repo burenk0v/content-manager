@@ -563,6 +563,10 @@ async def channels_menu(callback, state: FSMContext):
 @dp.callback_query(F.data == "channel:add")
 async def channel_add(callback, state: FSMContext):
     await state.set_state(Form.channel_entry)
+    await state.update_data(
+        channels_menu_message_id=callback.message.message_id,
+        channels_menu_chat_id=callback.message.chat.id,
+    )
     b = InlineKeyboardBuilder()
     b.button(text="Отмена", callback_data="channels")
     await callback.message.edit_text("Отправьте @username публичного канала или числовой chat_id (например, -1001234567890).", reply_markup=b.as_markup(), parse_mode=None)
@@ -628,12 +632,43 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
     else:
         C.insert({"name": channel_name, "chat_id": canonical_id})
 
+    state_data = await state.get_data()
+    menu_message_id = state_data.get("channels_menu_message_id")
+    menu_chat_id = state_data.get("channels_menu_chat_id")
+
+    # Remove the user's identifier message after it has been resolved.
+    try:
+        await message.delete()
+    except Exception:
+        logging.info("Could not delete channel identifier message")
+
     await state.clear()
-    await message.answer(
-        f"Канал «{channel_name}» проверен и сохранён. ID: {canonical_id}",
-        reply_markup=main_kb(),
-        parse_mode=None,
-    )
+    channels = C.all()
+    keyboard = InlineKeyboardBuilder()
+    for item in channels:
+        keyboard.button(text=item["name"][:60], callback_data=f"channel:view:{item.doc_id}")
+    keyboard.button(text="Добавить канал", callback_data="channel:add")
+    keyboard.button(text="Назад к настройкам", callback_data="nav:settings")
+    keyboard.adjust(1)
+    menu_text = f"Канал «{channel_name}» сохранён.\n\nКаналы публикации"
+    try:
+        if menu_message_id and menu_chat_id:
+            await bot.edit_message_text(
+                text=menu_text,
+                chat_id=menu_chat_id,
+                message_id=menu_message_id,
+                reply_markup=keyboard.as_markup(),
+                parse_mode=None,
+            )
+        else:
+            await message.answer(menu_text, reply_markup=keyboard.as_markup(), parse_mode=None)
+    except Exception:
+        logging.exception("Could not return to publishing channels menu")
+        await message.answer(
+            f"Канал «{channel_name}» сохранён.",
+            reply_markup=keyboard.as_markup(),
+            parse_mode=None,
+        )
 
 @dp.callback_query(F.data.startswith("channel:view:"))
 async def channel_view(callback):
