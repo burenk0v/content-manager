@@ -1100,7 +1100,7 @@ async def generate_post_for_record(message, post_id, edit=False):
         )
     P.update({"attempts": attempts, "status": "generating"}, doc_ids=[post_id])
     content = await request_llm(
-        prompt, max_tokens=1024, system_message=post.get("system_message", "")
+        prompt, max_tokens=1024, system_message=post.get("system_message", get("system_message"))
     )
     if not content:
         raise ValueError("The model returned an empty response.")
