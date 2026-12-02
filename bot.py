@@ -62,13 +62,6 @@ def load_prompt_presets():
     return presets
 
 
-PROMPT_PRESETS = load_prompt_presets()
-DEFAULT_SYSTEM_MESSAGE = (
-    PROMPT_PRESETS[0]["content"] if PROMPT_PRESETS
-    else "You are a professional content writer. Create engaging, accurate posts for a Telegram channel."
-)
-
-
 def escape_md(value):
     return "".join("\\" + ch if ch in "_*[" + chr(96) + "\\" else ch for ch in str(value))
 
@@ -391,7 +384,8 @@ def prompt_library_kb():
 
 
 @dp.callback_query(F.data == "prompts:list")
-async def show_prompt_library(callback):
+async def show_prompt_library(callback, state: FSMContext):
+    await state.clear()
     presets = load_prompt_presets()
     message = "*System Message prompts*\n\n"
     message += "\n".join(f"• {escape_md(item['title'])}" for item in presets)
@@ -469,9 +463,10 @@ async def edit_prompt(callback, state: FSMContext):
     if not preset:
         await callback.answer("Prompt not found.", show_alert=True)
         return
-    await state.set_state(Form.prompt_content)
+    await state.set_state(Form.prompt_name)
     await state.update_data(
         prompt_id=prompt_id,
+        old_prompt_id=prompt_id,
         prompt_title=preset["title"],
         menu_message_id=callback.message.message_id,
         menu_chat_id=callback.message.chat.id,
@@ -479,7 +474,7 @@ async def edit_prompt(callback, state: FSMContext):
     keyboard = InlineKeyboardBuilder()
     keyboard.button(text="Cancel", callback_data="prompts:list")
     await callback.message.edit_text(
-        f"Send the new text for prompt *{escape_md(preset['title'])}*.\nThe existing prompt will be replaced.",
+        f"Send the prompt name (or the same name to keep it), then the updated text for *{escape_md(preset['title'])}*.",
         reply_markup=keyboard.as_markup(),
     )
     await callback.answer()
@@ -525,18 +520,24 @@ async def prompt_content_received(message, state: FSMContext, bot: Bot):
         await message.answer("Prompt text cannot be empty. Try again or send /cancel.")
         return
     data = await state.get_data()
-    prompt_id = data.get("prompt_id")
-    title = data.get("prompt_title", "")
-    if not prompt_id:
-        base = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower()).strip("-")
-        base = (base or "prompt")[:55]
-        prompt_id = base
-        suffix = 2
-        while prompt_file(prompt_id).exists():
-            prompt_id = f"{base[:58-len(str(suffix))]}-{suffix}"
-            suffix += 1
+    old_prompt_id = data.get("old_prompt_id")
+    title = " ".join(data.get("prompt_title", "").replace("-->", "").split())
+    base = re.sub(
+        r"[^a-z0-9]+", "-",
+        unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower(),
+    ).strip("-")
+    base = (base or "prompt")[:55]
+    prompt_id = base
+    suffix = 2
+    while prompt_file(prompt_id).exists() and prompt_id != old_prompt_id:
+        prompt_id = f"{base[:58-len(str(suffix))]}-{suffix}"
+        suffix += 1
     try:
         write_prompt(prompt_id, title, content)
+        if old_prompt_id and old_prompt_id != prompt_id:
+            old_path = prompt_file(old_prompt_id)
+            if old_path and old_path.is_file():
+                old_path.unlink()
     except (OSError, ValueError):
         logging.exception("Could not save prompt %s", prompt_id)
         await message.answer("Could not save the prompt. Please try again.")
