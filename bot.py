@@ -395,7 +395,7 @@ async def load_system_preset(callback):
     setv("system_message", preset["content"])
     text, markup = setting_page("system")
     await callback.message.edit_text(
-        text + "\\n\\nPreset loaded: " + escape_md(preset["title"]),
+        text + "\n\nPreset loaded: " + escape_md(preset["title"]),
         reply_markup=markup,
     )
     await callback.answer("Prompt preset loaded.")
