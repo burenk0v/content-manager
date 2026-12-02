@@ -282,7 +282,7 @@ async def restart_service(callback):
     )
     try:
         process = await asyncio.create_subprocess_exec(
-            "sudo",
+            "/usr/bin/sudo",
             "-n",
             "/usr/bin/systemctl",
             "--no-block",
