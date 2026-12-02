@@ -37,7 +37,6 @@ install_app() {
  preserve_prompt_presets "$APP/prompts"
  [[ "$SRC" == "$APP" ]] || rsync -a --delete --exclude=.git --exclude=.venv "$SRC/" "$APP/"
  preserve_prompt_presets "$SRC/prompts"
- preserve_prompt_presets "$SRC/prompts"
  install_deps
  chown -R root:root "$APP"
  chmod 755 "$APP"
@@ -90,7 +89,9 @@ update_app() {
  }
  [[ -f "$SRC/bot.py" && -f "$SRC/requirements.txt" ]] || { echo "Run from repository checkout"; exit 1; }
  systemctl stop "$SERVICE" 2>/dev/null || true
+ preserve_prompt_presets "$APP/prompts"
  [[ "$SRC" == "$APP" ]] || rsync -a --delete --exclude=.git --exclude=.venv "$SRC/" "$APP/"
+ preserve_prompt_presets "$SRC/prompts"
  chown -R root:root "$APP"
  chmod 755 "$APP"
  write_sudoers
