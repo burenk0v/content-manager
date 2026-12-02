@@ -305,20 +305,34 @@ async def configure_setting(callback, state: FSMContext):
     await callback.answer("Unknown setting.", show_alert=True)
 
 
-@dp.callback_query(F.data == "system:view")
+def system_view_page(page):
+    value = get("system_message") or "(System Message is empty.)"
+    chunks = [value[i:i + 3600] for i in range(0, len(value), 3600)] or ["(System Message is empty.)"]
+    page = max(0, min(page, len(chunks) - 1))
+    b = InlineKeyboardBuilder()
+    if page > 0:
+        b.button(text="← Previous", callback_data=f"system:view:{page - 1}")
+    if page < len(chunks) - 1:
+        b.button(text="Next →", callback_data=f"system:view:{page + 1}")
+    b.button(text="Back to System Message settings", callback_data="cfg:system")
+    b.adjust(2, 1)
+    text = chunks[page]
+    if len(chunks) > 1:
+        text += f"\\n\\nPage {page + 1}/{len(chunks)}"
+    return text, b.as_markup()
+
+
+@dp.callback_query(F.data.startswith("system:view"))
 async def view_system(callback):
-    value = get("system_message")
-    if not value:
-        value = "(System Message is empty.)"
-    chunks = [value[i:i + 3900] for i in range(0, len(value), 3900)]
+    page = 0
+    if callback.data != "system:view":
+        try:
+            page = int(callback.data.rsplit(":", 1)[1])
+        except (ValueError, IndexError):
+            page = 0
+    text, markup = system_view_page(page)
+    await callback.message.edit_text(text, parse_mode=None, reply_markup=markup)
     await callback.answer()
-    for index, chunk in enumerate(chunks):
-        markup = None
-        if index == len(chunks) - 1:
-            b = InlineKeyboardBuilder()
-            b.button(text="Back to System Message settings", callback_data="cfg:system")
-            markup = b.as_markup()
-        await callback.message.answer(chunk, parse_mode=None, reply_markup=markup)
 
 
 @dp.callback_query(F.data == "system:clear")
