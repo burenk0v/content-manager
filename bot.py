@@ -1153,10 +1153,10 @@ async def continue_after_prompt_selection(callback, post_id, system_message, pro
             doc_ids=[post_id],
         )
         rendered = (
-            "Похоже, похожая тема уже публиковалась.\\n"
-            f"Предыдущая тема: {duplicate['topic']}\\nСходство: {duplicate['score']:.0%}"
-            + (f"\\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
-            + "\\nВсё равно сгенерировать пост?"
+            "Похоже, похожая тема уже публиковалась.\n"
+            f"Предыдущая тема: {duplicate['topic']}\nСходство: {duplicate['score']:.0%}"
+            + (f"\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
+            + "\nВсё равно сгенерировать пост?"
         )
         sent = await callback.message.edit_text(
             rendered, reply_markup=keyboard.as_markup(), parse_mode=None
@@ -1234,7 +1234,7 @@ async def incoming_topic(message):
         }
     )
     sent = await message.answer(
-        f"Тема получена:\\n{topic}\\n\\nВыберите System Message для генерации:",
+        f"Тема получена:\n{topic}\n\nВыберите System Message для генерации:",
         reply_markup=prompt_selection_kb(post_id),
         parse_mode=None,
     )
