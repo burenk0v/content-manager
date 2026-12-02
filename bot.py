@@ -152,7 +152,7 @@ async def settings_text(extra=None):
 def settings_kb():
     b = InlineKeyboardBuilder()
     b.button(
-        text="🔌 Provider: " + ("Anthropic" if get("provider") == "anthropic" else "OpenAI-compatible"),
+        text="🔌 Provider: " ("Anthropic" if get("provider") == "anthropic" else "OpenAI-compatible"),
         callback_data="provider:toggle",
     )
     b.button(text="🌐 Base URL", callback_data="cfg:base")
@@ -702,7 +702,7 @@ async def show_models(callback):
             raise ValueError("⚠️ The provider returned an empty model list.")
         b = InlineKeyboardBuilder()
         for index, model_id in enumerate(MODEL_CACHE):
-            b.button(text=model_id[:60], callback_data=f"model:set:{index}")
+            b.button(text="🤖 " + model_id[:56], callback_data=f"model:set:{index}")
         b.button(text="🔄 Refresh Model List", callback_data="models:refresh")
         b.button(text="✍️ Enter Model Manually", callback_data="model:manual")
         b.button(text="⬅️ Back to Model Settings", callback_data="cfg:model")
@@ -777,7 +777,7 @@ async def channels_menu(callback, state: FSMContext):
     b = InlineKeyboardBuilder()
     channels = C.all()
     for item in channels:
-        b.button(text=item["name"][:60], callback_data=f"channel:view:{item.doc_id}")
+        b.button(text="📢 " + item["name"][:56], callback_data=f"channel:view:{item.doc_id}")
     b.button(text="➕ Add Channel", callback_data="channel:add")
     b.button(text="⚙️ Back to Settings", callback_data="nav:settings")
     b.adjust(1)
@@ -871,7 +871,7 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
     channels = C.all()
     keyboard = InlineKeyboardBuilder()
     for item in channels:
-        keyboard.button(text=item["name"][:60], callback_data=f"channel:view:{item.doc_id}")
+        keyboard.button(text="📢 " + item["name"][:56], callback_data=f"channel:view:{item.doc_id}")
     keyboard.button(text="➕ Add Channel", callback_data="channel:add")
     keyboard.button(text="⚙️ Back to Settings", callback_data="nav:settings")
     keyboard.adjust(1)
@@ -916,7 +916,7 @@ async def channel_delete(callback):
     await callback.answer("🗑️ Channel removed.")
     b = InlineKeyboardBuilder()
     for item in C.all():
-        b.button(text=item["name"][:60], callback_data=f"channel:view:{item.doc_id}")
+        b.button(text="📢 " + item["name"][:56], callback_data=f"channel:view:{item.doc_id}")
     b.button(text="➕ Add Channel", callback_data="channel:add")
     b.button(text="⚙️ Back to Settings", callback_data="nav:settings")
     b.adjust(1)
@@ -1012,7 +1012,7 @@ def drafts_page(page=0):
         if len(topic) > 48:
             topic = topic[:45] + "..."
         status = status_labels.get(item.get("status"), item.get("status", "unknown"))
-        keyboard.button(text=f"{status}: {topic}", callback_data=f"drafts:view:{item.doc_id}")
+        keyboard.button(text=f"{status} · {topic}", callback_data=f"drafts:view:{item.doc_id}")
     if page > 0:
         keyboard.button(text="⬅️ Previous", callback_data=f"drafts:list:{page - 1}")
     if page < total_pages - 1:
@@ -1441,7 +1441,7 @@ async def choose_publish_channel(callback):
         return
     b = InlineKeyboardBuilder()
     for channel in channels:
-        b.button(text=channel["name"][:60], callback_data=f"pubto:{post_id}:{channel.doc_id}")
+        b.button(text="📢 " + channel["name"][:56], callback_data=f"pubto:{post_id}:{channel.doc_id}")
     b.button(text="❌ Cancel", callback_data=f"pubcancel:{post_id}")
     b.adjust(1)
     await callback.message.answer("📢 Choose a channel to publish to:", reply_markup=b.as_markup())
