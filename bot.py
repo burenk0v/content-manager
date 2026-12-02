@@ -1,6 +1,9 @@
 import asyncio
+import difflib
 import logging
 import os
+import re
+import unicodedata
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher, F
@@ -22,7 +25,7 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 DATA = Path(os.getenv("DATA_DIR", "/var/lib/content-manager"))
 DATA.mkdir(parents=True, exist_ok=True)
 DB = TinyDB(DATA / "db.json", ensure_ascii=False)
-S, T, P, Q = DB.table("settings"), DB.table("topics"), DB.table("posts"), Query()
+S, T, P, C, H, Q = (DB.table("settings"), DB.table("topics"), DB.table("posts"), DB.table("channels"), DB.table("published_topics"), Query())
 
 DEFAULT_SYSTEM_MESSAGE = (
     "You are a professional content writer. Create engaging, accurate posts "
@@ -54,6 +57,11 @@ for key, value in {
     if S.get(Q.key == key) is None:
         setv(key, value)
 
+# Migrate the previous single-channel setting into the manually managed registry.
+legacy_channel = get("channel_id")
+if legacy_channel and len(C) == 0:
+    C.insert({"name": legacy_channel, "chat_id": legacy_channel})
+
 
 class Auth(BaseFilter):
     async def __call__(self, event):
@@ -71,6 +79,7 @@ class Form(StatesGroup):
     system = State()
     channel = State()
     topic = State()
+    channel_entry = State()
 
 
 MODEL_CACHE = []
@@ -82,9 +91,7 @@ dp.callback_query.filter(Auth())
 def main_kb():
     b = InlineKeyboardBuilder()
     b.button(text="Settings", callback_data="settings")
-    b.button(text="Topics", callback_data="topics")
-    b.button(text="Generate", callback_data="generate")
-    b.adjust(2, 1)
+    b.adjust(1)
     return b.as_markup()
 
 
@@ -111,7 +118,7 @@ async def settings_text(extra=None):
         "API token: " + escape_md(token_label()),
         "Model: " + escape_md(get("model") or "not set"),
         "System Message: " + escape_md(system_label()),
-        "Publishing channel: " + escape_md(get("channel_id") or "not set"),
+        "Publishing channels: " + str(len(C)),
     ]
     if extra:
         lines.extend(["", escape_md(extra)])
@@ -129,7 +136,7 @@ def settings_kb():
     b.button(text="API Token", callback_data="cfg:key")
     b.button(text="Model", callback_data="cfg:model")
     b.button(text="System Message", callback_data="cfg:system")
-    b.button(text="Publishing Channel", callback_data="cfg:channel")
+    b.button(text="Publishing Channels", callback_data="channels")
     b.button(text="Test LLM connection", callback_data="test_llm")
     b.button(text="Back to main menu", callback_data="home")
     b.adjust(1, 2, 2, 1, 1, 1)
@@ -139,14 +146,13 @@ def settings_kb():
 def setting_page(key):
     labels = {
         "base": "API Base URL", "key": "API Token", "model": "Model",
-        "system": "System Message", "channel": "Publishing Channel",
+        "system": "System Message",
     }
     values = {
         "base": get("base_url") or "not set",
         "key": token_label(),
         "model": get("model") or "not set",
         "system": system_label(),
-        "channel": get("channel_id") or "not set",
     }
     b = InlineKeyboardBuilder()
     if key == "model":
@@ -217,8 +223,8 @@ async def save_setting(message, state, key, label, bot):
 async def start(message):
     await message.answer(
         "*Content Manager* — Telegram-only AI content assistant.\n\n"
-        "Configure LLM: tap Settings or use /settings. Add topics: /topic_add. "
-        "Set channel: /set_channel. Publish a message by replying to it with /publish.",
+        "Configure the System Message, LLM and publishing channels in Settings. "
+        "Send a topic as a message to generate a post.",
         reply_markup=main_kb(),
     )
 
@@ -292,7 +298,6 @@ async def configure_setting(callback, state: FSMContext):
         "key": (Form.key, "Send the API token. Your message will be deleted where possible."),
         "model": (Form.model, "Send the exact model ID used by your provider."),
         "system": (Form.system, "Send the complete System/Developer Message. Multiple paragraphs are supported."),
-        "channel": (Form.channel, "Send channel @username or numeric chat ID. The bot must be a channel administrator."),
     }
     if len(parts) == 3 and parts[2] == "edit" and key in prompts:
         next_state, prompt = prompts[key]
@@ -368,17 +373,6 @@ async def system_command(message, state: FSMContext):
 @dp.message(Form.system)
 async def system_save(message, state: FSMContext, bot: Bot):
     await save_setting(message, state, "system_message", "System Message", bot)
-
-
-@dp.message(Command("set_channel"))
-async def channel_command(message, state: FSMContext):
-    await state.set_state(Form.channel)
-    await message.answer("Send channel @username or numeric chat ID. Send /cancel to abort.")
-
-
-@dp.message(Form.channel)
-async def channel_save(message, state: FSMContext, bot: Bot):
-    await save_setting(message, state, "channel_id", "Channel", bot)
 
 
 @dp.message(Command("topic_add"))
