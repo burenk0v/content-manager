@@ -569,22 +569,74 @@ async def channel_add(callback, state: FSMContext):
     await callback.answer()
 
 @dp.message(Form.channel_entry)
-async def channel_entry_save(message, state: FSMContext):
+async def channel_entry_save(message, state: FSMContext, bot: Bot):
     value = (message.text or "").strip()
     if "|" not in value:
         await message.answer("Формат: Название | @username или -1001234567890")
         return
-    name, chat_id = (part.strip() for part in value.split("|", 1))
-    if not name or not chat_id or not (chat_id.startswith("@") or re.fullmatch(r"-?\d+", chat_id)):
+
+    name, channel_ref = (part.strip() for part in value.split("|", 1))
+    if not name or not channel_ref or not (
+        channel_ref.startswith("@") or re.fullmatch(r"-?\d+", channel_ref)
+    ):
         await message.answer("Укажите название и @username либо числовой ID канала.")
         return
-    existing = C.get(Q.chat_id == chat_id)
+
+    # Resolve usernames to Telegram's canonical numeric chat ID and validate
+    # that this bot is an administrator allowed to publish in the channel.
+    try:
+        chat = await bot.get_chat(channel_ref)
+    except Exception as error:
+        logging.info("Could not resolve publishing channel %r: %s", channel_ref, error)
+        await message.answer(
+            "Не удалось найти канал по указанному адресу. Проверьте @username или ID. "
+            "Для приватного канала используйте числовой chat_id."
+        )
+        return
+
+    if chat.type != "channel":
+        await message.answer("Указанный адрес ведёт не на канал Telegram.")
+        return
+
+    try:
+        bot_member = await bot.get_chat_member(chat.id, bot.id)
+    except Exception as error:
+        logging.info("Could not inspect bot membership in channel %s: %s", chat.id, error)
+        await message.answer(
+            "Не удалось проверить права бота в канале. Добавьте бота в канал "
+            "администратором и попробуйте снова."
+        )
+        return
+
+    if bot_member.status not in {"administrator", "creator"}:
+        await message.answer(
+            "Бот не является администратором этого канала. Добавьте его "
+            "администратором с правом публикации сообщений."
+        )
+        return
+    if bot_member.status == "administrator" and not getattr(
+        bot_member, "can_post_messages", False
+    ):
+        await message.answer(
+            "У бота нет права публиковать сообщения в этом канале. "
+            "Включите разрешение «Публикация сообщений» в правах администратора."
+        )
+        return
+
+    canonical_id = str(chat.id)
+    existing = C.get(Q.chat_id == canonical_id) or C.get(Q.chat_id == channel_ref)
     if existing:
-        C.update({"name": name}, doc_ids=[existing.doc_id])
+        C.update({"name": name, "chat_id": canonical_id}, doc_ids=[existing.doc_id])
     else:
-        C.insert({"name": name, "chat_id": chat_id})
+        C.insert({"name": name, "chat_id": canonical_id})
+
     await state.clear()
-    await message.answer("Настройки канала сохранены.", reply_markup=main_kb())
+    await message.answer(
+        f"Канал «{chat.title or name}» проверен и сохранён.\n"
+        f"ID: {canonical_id}",
+        reply_markup=main_kb(),
+        parse_mode=None,
+    )
 
 @dp.callback_query(F.data.startswith("channel:view:"))
 async def channel_view(callback):
