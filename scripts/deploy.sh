@@ -39,7 +39,7 @@ install_app() {
 
 write_sudoers() {
  local sudoers_file="/etc/sudoers.d/content-manager-restart"
- printf '%s ALL=(root) NOPASSWD: /usr/bin/systemctl --no-block restart content-manager.service\\n' "$USER" > "$sudoers_file"
+ printf '%s ALL=(root) NOPASSWD: /usr/bin/systemctl --no-block restart content-manager.service\n' "$USER" > "$sudoers_file"
  chmod 0440 "$sudoers_file"
  if ! visudo -cf "$sudoers_file"; then
   rm -f "$sudoers_file"
