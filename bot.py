@@ -404,12 +404,15 @@ async def topic_save(message, state: FSMContext):
 async def list_topics(message):
     items = T.all()
     if not items:
-        await message.answer("No topics yet. Use /topic_add.")
+        await message.answer("No topics yet. Use /topic_add.", parse_mode=None)
         return
-    body = "*Topics*\n" + "\n".join(
-        f"{item.doc_id}. {escape_md(item['name'])}" for item in items
+    body = "Topics\n" + "\n".join(
+        f"{item.doc_id}. {item['name']}" for item in items
     )
-    await message.answer(body + "\nDelete with /topic_delete ID")
+    await message.answer(
+        body + "\nDelete with /topic_delete ID",
+        parse_mode=None,
+    )
 
 
 @dp.message(Command("topics"))
@@ -552,7 +555,24 @@ async def test_llm(callback):
 
 @dp.callback_query(F.data == "topics")
 async def topics_callback(callback):
-    await list_topics(callback.message)
+    items = T.all()
+    if not items:
+        text = "No topics yet. Use /topic_add."
+    else:
+        text = "Topics\n" + "\n".join(
+            f"{item.doc_id}. {item['name']}" for item in items
+        ) + "\n\nDelete with /topic_delete ID"
+    b = InlineKeyboardBuilder()
+    b.button(text="Back to main menu", callback_data="home")
+    try:
+        await callback.message.edit_text(
+            text, reply_markup=b.as_markup(), parse_mode=None
+        )
+    except TelegramBadRequest as error:
+        if "message is not modified" not in str(error).lower():
+            logging.exception("Could not open Topics menu")
+            await callback.answer("Could not open Topics. Check bot logs.", show_alert=True)
+            return
     await callback.answer()
 
 
@@ -580,7 +600,25 @@ async def generate_command(message):
 
 @dp.callback_query(F.data == "generate")
 async def generate_callback(callback):
-    await generate_command(callback.message)
+    items = T.all()
+    b = InlineKeyboardBuilder()
+    if not items:
+        text = "Add a topic first with /topic_add."
+    else:
+        text = "Choose a topic:"
+        for item in items:
+            b.button(text=item["name"][:60], callback_data=f"gen:{item.doc_id}")
+        b.adjust(1)
+    b.button(text="Back to main menu", callback_data="home")
+    try:
+        await callback.message.edit_text(
+            text, reply_markup=b.as_markup(), parse_mode=None
+        )
+    except TelegramBadRequest as error:
+        if "message is not modified" not in str(error).lower():
+            logging.exception("Could not open Generate menu")
+            await callback.answer("Could not open Generate. Check bot logs.", show_alert=True)
+            return
     await callback.answer()
 
 
