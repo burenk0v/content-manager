@@ -634,7 +634,7 @@ async def generate_post_for_record(message, post_id, edit=False):
         await message.answer("Запрос на генерацию не найден.")
         return
     attempts = list(post.get("attempts", []))
-    if post.get("content"):
+    if post.get("content") and (not attempts or attempts[-1] != post["content"]):
         attempts.append(post["content"])
     prompt = (
         "Create exactly one ready-to-publish Telegram channel post about this topic: "
