@@ -205,9 +205,10 @@ async def save_setting(message, state, key, label, bot):
             await message.delete()
         except Exception:
             logging.warning("Could not delete API token message")
-    await state.clear()
     text, markup = setting_page(key)
-    if not await edit_menu(bot, state, text + "\n\n" + label + " saved.", markup):
+    updated = await edit_menu(bot, state, text + "\n\n" + label + " saved.", markup)
+    await state.clear()
+    if not updated:
         await message.answer(label + " saved.", reply_markup=settings_kb())
 
 
@@ -258,8 +259,9 @@ async def back_to_settings(callback, state: FSMContext):
 
 @dp.message(Command("cancel"))
 async def cancel_command(message, state: FSMContext, bot: Bot):
+    updated = await edit_menu(bot, state, await settings_text(), settings_kb())
     await state.clear()
-    if not await edit_menu(bot, state, await settings_text(), settings_kb()):
+    if not updated:
         await message.answer("Cancelled.", reply_markup=main_kb())
 
 
