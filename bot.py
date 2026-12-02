@@ -254,7 +254,10 @@ async def home_callback(callback, state: FSMContext):
 async def back_to_settings(callback, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(await settings_text(), reply_markup=settings_kb())
-    await callback.answer("Cancelled." if callback.data == "nav:cancel" else "")
+    if callback.data == "nav:cancel":
+        await callback.answer("Cancelled.")
+    else:
+        await callback.answer()
 
 
 @dp.message(Command("cancel"))
