@@ -565,32 +565,29 @@ async def channel_add(callback, state: FSMContext):
     await state.set_state(Form.channel_entry)
     b = InlineKeyboardBuilder()
     b.button(text="Отмена", callback_data="channels")
-    await callback.message.edit_text("Отправьте канал в формате:\nНазвание | @username или -1001234567890", reply_markup=b.as_markup(), parse_mode=None)
+    await callback.message.edit_text("Отправьте @username публичного канала или числовой chat_id (например, -1001234567890).", reply_markup=b.as_markup(), parse_mode=None)
     await callback.answer()
 
 @dp.message(Form.channel_entry)
 async def channel_entry_save(message, state: FSMContext, bot: Bot):
-    value = (message.text or "").strip()
-    if "|" not in value:
-        await message.answer("Формат: Название | @username или -1001234567890")
-        return
-
-    name, channel_ref = (part.strip() for part in value.split("|", 1))
-    if not name or not channel_ref or not (
-        channel_ref.startswith("@") or re.fullmatch(r"-?\d+", channel_ref)
+    channel_ref = (message.text or "").strip()
+    if not channel_ref or not (
+        channel_ref.startswith("@") or re.fullmatch(r"-?\\d+", channel_ref)
     ):
-        await message.answer("Укажите название и @username либо числовой ID канала.")
+        await message.answer(
+            "Отправьте только @username публичного канала или числовой chat_id "
+            "(например, -1001234567890). Название вводить не нужно."
+        )
         return
 
-    # Resolve usernames to Telegram's canonical numeric chat ID and validate
-    # that this bot is an administrator allowed to publish in the channel.
+    # Resolve the supplied identifier and validate that this bot can publish.
     try:
         chat = await bot.get_chat(channel_ref)
     except Exception as error:
         logging.info("Could not resolve publishing channel %r: %s", channel_ref, error)
         await message.answer(
-            "Не удалось найти канал по указанному адресу. Проверьте @username или ID. "
-            "Для приватного канала используйте числовой chat_id."
+            "Не удалось найти канал. Проверьте @username или числовой chat_id. "
+            "Для приватного канала используйте chat_id."
         )
         return
 
@@ -624,16 +621,16 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
         return
 
     canonical_id = str(chat.id)
+    channel_name = chat.title or getattr(chat, "username", None) or canonical_id
     existing = C.get(Q.chat_id == canonical_id) or C.get(Q.chat_id == channel_ref)
     if existing:
-        C.update({"name": name, "chat_id": canonical_id}, doc_ids=[existing.doc_id])
+        C.update({"name": channel_name, "chat_id": canonical_id}, doc_ids=[existing.doc_id])
     else:
-        C.insert({"name": name, "chat_id": canonical_id})
+        C.insert({"name": channel_name, "chat_id": canonical_id})
 
     await state.clear()
     await message.answer(
-        f"Канал «{chat.title or name}» проверен и сохранён.\n"
-        f"ID: {canonical_id}",
+        f"Канал «{channel_name}» проверен и сохранён.\\nID: {canonical_id}",
         reply_markup=main_kb(),
         parse_mode=None,
     )
