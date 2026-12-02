@@ -826,7 +826,7 @@ def published_topics_page(page=0):
     else:
         lines = [f"Опубликованные темы · {len(entries)}", ""]
         for index, item in enumerate(current, start=start + 1):
-            topic = str(item.get("topic", "Без названия")).replace("\\n", " ")
+            topic = str(item.get("topic", "Без названия")).replace("\n", " ")
             if len(topic) > 220:
                 topic = topic[:217] + "..."
             channel = item.get("channel_name") or item.get("channel_id") or "канал не указан"
@@ -838,7 +838,7 @@ def published_topics_page(page=0):
             lines.append(f"{index}. {topic}")
             details = [channel, published_at]
             lines.append("   " + " · ".join(value for value in details if value))
-        text = "\\n".join(lines)
+        text = "\n".join(lines)
 
     b = InlineKeyboardBuilder()
     if page > 0:
@@ -848,7 +848,7 @@ def published_topics_page(page=0):
     b.button(text="В главное меню", callback_data="home")
     b.adjust(2, 1)
     if total_pages > 1:
-        text += f"\\n\\nСтраница {page + 1}/{total_pages}"
+        text += f"\n\nСтраница {page + 1}/{total_pages}"
     return text, b.as_markup()
 
 
