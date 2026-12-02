@@ -243,7 +243,7 @@ async def start(message):
     await message.answer(
         "🤖 *Content Manager* — Telegram-only AI content assistant.\n\n"
         "⚙️ Configure your prompts, AI provider, and publishing channels in Settings. "
-        "💬 Send a topic as a message to generate a post.",
+        "✨ Tap Generate to choose a unique topic automatically, or send a topic manually.",
         reply_markup=main_kb(),
     )
 
@@ -304,7 +304,7 @@ async def home_callback(callback, state: FSMContext):
     await callback.message.edit_text(
         "*Content Manager* — Telegram-only AI content assistant.\n\n"
         "Configure the System Message, LLM and publishing channels in Settings. "
-        "Send a topic as a message to generate a post.",
+        "Tap Generate to choose a unique topic automatically, or send a topic manually.",
         reply_markup=main_kb(),
     )
     await callback.answer()
@@ -1538,7 +1538,10 @@ async def regenerate_post(callback):
         return
     await callback.answer("🔄 Regenerating…")
     try:
-        await generate_post_for_record(callback.message, post_id, edit=True)
+        if post.get("automatic_topic") and not post.get("topic"):
+            await generate_automatic_post(callback.message, post_id, edit=True)
+        else:
+            await generate_post_for_record(callback.message, post_id, edit=True)
     except Exception as error:
         logging.exception("Post regeneration failed")
         P.update({"status": "failed"}, doc_ids=[post_id])
