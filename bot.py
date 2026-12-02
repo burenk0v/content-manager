@@ -873,6 +873,8 @@ async def open_saved_draft(callback, bot: Bot):
         await callback.answer("Черновик уже удалён.", show_alert=True)
         return
 
+    page_match = re.search(r"Страница (\\d+)/", callback.message.text or "")
+    menu_page = int(page_match.group(1)) - 1 if page_match else 0
     status = post.get("status", "draft")
     if status == "generating":
         await callback.message.answer(
@@ -920,6 +922,7 @@ async def open_saved_draft(callback, bot: Bot):
                 "draft_message_id": sent.message_id,
                 "drafts_menu_chat_id": callback.message.chat.id,
                 "drafts_menu_message_id": callback.message.message_id,
+                "drafts_menu_page": menu_page,
             },
             doc_ids=[post_id],
         )
@@ -965,6 +968,7 @@ async def open_saved_draft(callback, bot: Bot):
             "draft_message_id": sent.message_id,
             "drafts_menu_chat_id": callback.message.chat.id,
             "drafts_menu_message_id": callback.message.message_id,
+            "drafts_menu_page": menu_page,
         },
         doc_ids=[post_id],
     )
