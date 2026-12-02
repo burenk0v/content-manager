@@ -494,7 +494,7 @@ async def select_model(callback):
 
 def normalize_topic(value):
     value = unicodedata.normalize("NFKC", value).casefold()
-    tokens = re.findall(r"[^\\W_]+", value, flags=re.UNICODE)
+    tokens = re.findall(r"[^\W_]+", value, flags=re.UNICODE)
     stop = {"и", "в", "во", "на", "для", "по", "с", "о", "об", "the", "a", "an", "of", "to", "in", "on", "and"}
     return " ".join(sorted(token for token in tokens if token not in stop))
 
@@ -544,7 +544,7 @@ async def channel_entry_save(message, state: FSMContext):
         await message.answer("Формат: Название | @username или -1001234567890")
         return
     name, chat_id = (part.strip() for part in value.split("|", 1))
-    if not name or not chat_id or not (chat_id.startswith("@") or re.fullmatch(r"-?\\d+", chat_id)):
+    if not name or not chat_id or not (chat_id.startswith("@") or re.fullmatch(r"-?\d+", chat_id)):
         await message.answer("Укажите название и @username либо числовой ID канала.")
         return
     existing = C.get(Q.chat_id == chat_id)
