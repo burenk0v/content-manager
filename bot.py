@@ -572,7 +572,7 @@ async def channel_add(callback, state: FSMContext):
 async def channel_entry_save(message, state: FSMContext, bot: Bot):
     channel_ref = (message.text or "").strip()
     if not channel_ref or not (
-        channel_ref.startswith("@") or re.fullmatch(r"-?\\d+", channel_ref)
+        channel_ref.startswith("@") or re.fullmatch(r"-?[0-9]+", channel_ref)
     ):
         await message.answer(
             "Отправьте только @username публичного канала или числовой chat_id "
@@ -630,7 +630,7 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
 
     await state.clear()
     await message.answer(
-        f"Канал «{channel_name}» проверен и сохранён.\\nID: {canonical_id}",
+        f"Канал «{channel_name}» проверен и сохранён. ID: {canonical_id}",
         reply_markup=main_kb(),
         parse_mode=None,
     )
