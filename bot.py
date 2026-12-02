@@ -492,6 +492,96 @@ async def select_model(callback):
     await callback.answer("Model selected.")
 
 
+def normalize_topic(value):
+    value = unicodedata.normalize("NFKC", value).casefold()
+    tokens = re.findall(r"[^\\W_]+", value, flags=re.UNICODE)
+    stop = {"и", "в", "во", "на", "для", "по", "с", "о", "об", "the", "a", "an", "of", "to", "in", "on", "and"}
+    return " ".join(sorted(token for token in tokens if token not in stop))
+
+def topic_similarity(left, right):
+    a, b = normalize_topic(left), normalize_topic(right)
+    if not a or not b:
+        return 0.0
+    sequence = difflib.SequenceMatcher(None, a, b).ratio()
+    ta, tb = set(a.split()), set(b.split())
+    jaccard = len(ta & tb) / len(ta | tb) if ta | tb else 0.0
+    return max(sequence, jaccard)
+
+def find_duplicate_topic(topic):
+    best = None
+    for row in H:
+        score = topic_similarity(topic, row.get("topic", ""))
+        if best is None or score > best["score"]:
+            best = {"topic": row.get("topic", ""), "score": score, "channel": row.get("channel_name", "")}
+    return best if best and best["score"] >= 0.90 else None
+
+@dp.callback_query(F.data == "channels")
+async def channels_menu(callback, state: FSMContext):
+    await state.clear()
+    b = InlineKeyboardBuilder()
+    channels = C.all()
+    for item in channels:
+        b.button(text=item["name"][:60], callback_data=f"channel:view:{item.doc_id}")
+    b.button(text="Добавить канал", callback_data="channel:add")
+    b.button(text="Назад к настройкам", callback_data="nav:settings")
+    b.adjust(1)
+    text = "Каналы публикации" if channels else "Каналы публикации\nСписок пока пуст."
+    await callback.message.edit_text(text, reply_markup=b.as_markup(), parse_mode=None)
+    await callback.answer()
+
+@dp.callback_query(F.data == "channel:add")
+async def channel_add(callback, state: FSMContext):
+    await state.set_state(Form.channel_entry)
+    b = InlineKeyboardBuilder()
+    b.button(text="Отмена", callback_data="channels")
+    await callback.message.edit_text("Отправьте канал в формате:\nНазвание | @username или -1001234567890", reply_markup=b.as_markup(), parse_mode=None)
+    await callback.answer()
+
+@dp.message(Form.channel_entry)
+async def channel_entry_save(message, state: FSMContext):
+    value = (message.text or "").strip()
+    if "|" not in value:
+        await message.answer("Формат: Название | @username или -1001234567890")
+        return
+    name, chat_id = (part.strip() for part in value.split("|", 1))
+    if not name or not chat_id or not (chat_id.startswith("@") or re.fullmatch(r"-?\\d+", chat_id)):
+        await message.answer("Укажите название и @username либо числовой ID канала.")
+        return
+    existing = C.get(Q.chat_id == chat_id)
+    if existing:
+        C.update({"name": name}, doc_ids=[existing.doc_id])
+    else:
+        C.insert({"name": name, "chat_id": chat_id})
+    await state.clear()
+    await message.answer("Настройки канала сохранены.", reply_markup=main_kb())
+
+@dp.callback_query(F.data.startswith("channel:view:"))
+async def channel_view(callback):
+    doc_id = int(callback.data.rsplit(":", 1)[1])
+    item = C.get(doc_id=doc_id)
+    if not item:
+        await callback.answer("Канал не найден.", show_alert=True)
+        return
+    b = InlineKeyboardBuilder()
+    b.button(text="Удалить канал", callback_data=f"channel:delete:{doc_id}")
+    b.button(text="Назад к каналам", callback_data="channels")
+    b.adjust(1)
+    await callback.message.edit_text(f"{item['name']}\n{item['chat_id']}", reply_markup=b.as_markup(), parse_mode=None)
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("channel:delete:"))
+async def channel_delete(callback):
+    doc_id = int(callback.data.rsplit(":", 1)[1])
+    C.remove(doc_ids=[doc_id])
+    await callback.answer("Канал удалён.")
+    b = InlineKeyboardBuilder()
+    for item in C.all():
+        b.button(text=item["name"][:60], callback_data=f"channel:view:{item.doc_id}")
+    b.button(text="Добавить канал", callback_data="channel:add")
+    b.button(text="Назад к настройкам", callback_data="nav:settings")
+    b.adjust(1)
+    await callback.message.edit_text("Каналы публикации", reply_markup=b.as_markup(), parse_mode=None)
+
 @dp.callback_query(F.data == "test_llm")
 async def test_llm(callback):
     await callback.answer("Testing LLM connection…")
