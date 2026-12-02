@@ -11,6 +11,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import Message, CallbackQuery
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from openai import AsyncOpenAI
 from anthropic import AsyncAnthropic
@@ -394,7 +395,10 @@ async def topic_save(message, state: FSMContext):
         return
     topic_id = T.insert({"name": name})
     await state.clear()
-    await message.answer(f"Added topic #{topic_id}: {escape_md(name)}")
+    await message.answer(
+        f"Added topic #{topic_id}: {name}",
+        parse_mode=None,
+    )
 
 
 async def list_topics(message):
