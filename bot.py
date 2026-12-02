@@ -1004,7 +1004,7 @@ def drafts_page(page=0):
     if not entries:
         text = "📭 No drafts yet."
     else:
-        text = f"📝 Drafts · {len(entries)}\n\nВыберите тему:"
+        text = f"📝 Drafts · {len(entries)}\n\nChoose a topic:"
 
     keyboard = InlineKeyboardBuilder()
     for item in current:
