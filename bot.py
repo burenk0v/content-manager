@@ -113,6 +113,7 @@ dp.callback_query.filter(Auth())
 def main_kb():
     b = InlineKeyboardBuilder()
     b.button(text="Опубликованные темы", callback_data="published:list:0")
+    b.button(text="Черновики", callback_data="drafts:list:0")
     b.button(text="Settings", callback_data="settings")
     b.adjust(1)
     return b.as_markup()
@@ -863,6 +864,168 @@ async def show_published_topics(callback):
     await callback.answer()
 
 
+def drafts_page(page=0):
+    entries = sorted((item for item in P.all() if item.get("status") != "published"), key=lambda item: item.doc_id, reverse=True)
+    page_size = 8
+    total_pages = max(1, (len(entries) + page_size - 1) // page_size)
+    page = max(0, min(page, total_pages - 1))
+    start = page * page_size
+    current = entries[start:start + page_size]
+
+    status_labels = {
+        "draft": "готов",
+        "failed": "ошибка",
+        "generating": "генерация",
+        "checking": "проверка",
+    }
+    if not entries:
+        text = "Черновиков пока нет."
+    else:
+        text = f"Черновики · {len(entries)}\n\nВыберите тему:"
+
+    keyboard = InlineKeyboardBuilder()
+    for item in current:
+        topic = " ".join(str(item.get("topic", "Без названия")).split())
+        if len(topic) > 48:
+            topic = topic[:45] + "..."
+        status = status_labels.get(item.get("status"), item.get("status", "неизвестно"))
+        keyboard.button(text=f"{status}: {topic}", callback_data=f"drafts:view:{item.doc_id}")
+    if page > 0:
+        keyboard.button(text="← Назад", callback_data=f"drafts:list:{page - 1}")
+    if page < total_pages - 1:
+        keyboard.button(text="Вперёд →", callback_data=f"drafts:list:{page + 1}")
+    keyboard.button(text="В главное меню", callback_data="home")
+    keyboard.adjust(1)
+    if entries and total_pages > 1:
+        text += f"\n\nСтраница {page + 1}/{total_pages}"
+    return text, keyboard.as_markup()
+
+
+@dp.callback_query(F.data.startswith("drafts:list:"))
+async def show_drafts(callback):
+    try:
+        page = int(callback.data.rsplit(":", 1)[1])
+    except (ValueError, IndexError):
+        page = 0
+    text, markup = drafts_page(page)
+    await callback.message.edit_text(text, parse_mode=None, reply_markup=markup)
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("drafts:view:"))
+async def open_saved_draft(callback, bot: Bot):
+    try:
+        post_id = int(callback.data.rsplit(":", 1)[1])
+    except (ValueError, IndexError):
+        await callback.answer("Некорректный черновик.", show_alert=True)
+        return
+    post = P.get(doc_id=post_id)
+    if not post:
+        await callback.answer("Черновик уже удалён.", show_alert=True)
+        return
+
+    page_match = re.search(r"Страница (\d+)/", callback.message.text or "")
+    menu_page = int(page_match.group(1)) - 1 if page_match else 0
+    status = post.get("status", "draft")
+    if status == "generating":
+        await callback.message.answer(
+            f"Сейчас идёт генерация.\n\nТема: {post.get('topic', 'Без названия')}",
+            parse_mode=None,
+        )
+        await callback.answer()
+        return
+    if status == "checking":
+        duplicate_topic = post.get("duplicate_topic")
+        if duplicate_topic:
+            keyboard = InlineKeyboardBuilder()
+            keyboard.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
+            keyboard.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
+            keyboard.adjust(1)
+            rendered = (
+                "Похоже, похожая тема уже публиковалась.\n"
+                f"Предыдущая тема: {duplicate_topic}\n"
+                f"Сходство: {post.get('duplicate_score', 0):.0%}"
+                + (f"\nКанал: {post['duplicate_channel']}" if post.get("duplicate_channel") else "")
+                + "\nВсё равно сгенерировать пост?"
+            )
+        else:
+            rendered = f"Запрос ещё проходит проверку.\n\nТема: {post.get('topic', 'Без названия')}"
+            keyboard = InlineKeyboardBuilder()
+            keyboard.button(text="Отмена", callback_data=f"draft:cancel:{post_id}")
+        chat_id = post.get("draft_chat_id")
+        message_id = post.get("draft_message_id")
+        sent = None
+        if chat_id and message_id:
+            try:
+                sent = await bot.edit_message_text(
+                    rendered, chat_id=chat_id, message_id=message_id,
+                    reply_markup=keyboard.as_markup(), parse_mode=None,
+                )
+            except TelegramBadRequest:
+                sent = None
+        if sent is None:
+            sent = await callback.message.answer(
+                rendered, reply_markup=keyboard.as_markup(), parse_mode=None
+            )
+        P.update(
+            {
+                "draft_chat_id": sent.chat.id,
+                "draft_message_id": sent.message_id,
+                "drafts_menu_chat_id": callback.message.chat.id,
+                "drafts_menu_message_id": callback.message.message_id,
+                "drafts_menu_page": menu_page,
+            },
+            doc_ids=[post_id],
+        )
+        await callback.answer()
+        return
+
+    keyboard = InlineKeyboardBuilder()
+    if post.get("content"):
+        keyboard.button(text="Опубликовать", callback_data=f"pub:{post_id}")
+        keyboard.button(text="Перегенерить", callback_data=f"regen:{post_id}")
+        rendered = f"*{escape_md(post.get('topic', 'Без названия'))}*\n\n{post['content']}"
+    else:
+        keyboard.button(text="Перегенерить", callback_data=f"regen:{post_id}")
+        rendered = (
+            f"Ошибка генерации\n\n*{escape_md(post.get('topic', 'Без названия'))}*"
+            "\n\nУ этого черновика пока нет текста. Можно запустить генерацию повторно."
+        )
+    keyboard.button(text="Отмена", callback_data=f"draft:cancel:{post_id}")
+    keyboard.adjust(2, 1)
+
+    chat_id = post.get("draft_chat_id")
+    message_id = post.get("draft_message_id")
+    sent = None
+    if chat_id and message_id:
+        try:
+            sent = await bot.edit_message_text(
+                rendered, chat_id=chat_id, message_id=message_id,
+                reply_markup=keyboard.as_markup(),
+            )
+        except TelegramBadRequest:
+            sent = None
+    if sent is None:
+        try:
+            sent = await callback.message.answer(rendered, reply_markup=keyboard.as_markup())
+        except TelegramBadRequest:
+            plain = f"{post.get('topic', 'Без названия')}\n\n{post.get('content') or 'Ошибка генерации. Запустите генерацию повторно.'}"
+            sent = await callback.message.answer(
+                plain, parse_mode=None, reply_markup=keyboard.as_markup()
+            )
+    P.update(
+        {
+            "draft_chat_id": sent.chat.id,
+            "draft_message_id": sent.message_id,
+            "drafts_menu_chat_id": callback.message.chat.id,
+            "drafts_menu_message_id": callback.message.message_id,
+            "drafts_menu_page": menu_page,
+        },
+        doc_ids=[post_id],
+    )
+    await callback.answer()
+
+
 async def deliver_generated_post(message, post_id, content, topic, edit=False):
     b = InlineKeyboardBuilder()
     b.button(text="Опубликовать", callback_data=f"pub:{post_id}")
@@ -925,11 +1088,23 @@ async def incoming_topic(message):
         b.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
         b.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
         b.adjust(1)
-        await message.answer(
-            "Похоже, похожая тема уже публиковалась.\n"
-            f"Предыдущая тема: {duplicate['topic']}\nСходство: {duplicate['score']:.0%}"
-            + (f"\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
-            + "\nВсё равно сгенерировать пост?", reply_markup=b.as_markup(), parse_mode=None
+        P.update(
+            {
+                "duplicate_topic": duplicate["topic"],
+                "duplicate_score": duplicate["score"],
+                "duplicate_channel": duplicate.get("channel", ""),
+            },
+            doc_ids=[post_id],
+        )
+        prompt_message = await message.answer(
+            "Похоже, похожая тема уже публиковалась.\\n"
+            f"Предыдущая тема: {duplicate['topic']}\\nСходство: {duplicate['score']:.0%}"
+            + (f"\\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
+            + "\\nВсё равно сгенерировать пост?", reply_markup=b.as_markup(), parse_mode=None
+        )
+        P.update(
+            {"draft_chat_id": prompt_message.chat.id, "draft_message_id": prompt_message.message_id},
+            doc_ids=[post_id],
         )
         return
     status = await message.answer("Готовлю публикацию…")
@@ -937,7 +1112,14 @@ async def incoming_topic(message):
         await generate_post_for_record(status, post_id, edit=True)
     except Exception as error:
         logging.exception("Post generation failed")
-        P.update({"status": "failed"}, doc_ids=[post_id])
+        P.update(
+            {
+                "status": "failed",
+                "draft_chat_id": status.chat.id,
+                "draft_message_id": status.message_id,
+            },
+            doc_ids=[post_id],
+        )
         try:
             await status.edit_text("Ошибка генерации: " + escape_md(str(error)[:1000]))
         except TelegramBadRequest:
@@ -998,11 +1180,15 @@ async def regenerate_post(callback):
     if not post or post.get("status") == "published":
         await callback.answer("Этот черновик нельзя перегенерировать.", show_alert=True)
         return
+    if post.get("status") == "generating":
+        await callback.answer("Генерация уже выполняется.", show_alert=True)
+        return
     await callback.answer("Перегенерирую…")
     try:
         await generate_post_for_record(callback.message, post_id, edit=True)
     except Exception as error:
         logging.exception("Post regeneration failed")
+        P.update({"status": "failed"}, doc_ids=[post_id])
         await callback.message.answer("Ошибка повторной генерации: " + escape_md(str(error)[:1000]))
 
 @dp.callback_query(F.data.startswith("pub:"))
@@ -1011,6 +1197,9 @@ async def choose_publish_channel(callback):
     post = P.get(doc_id=post_id)
     if not post or post.get("status") == "published":
         await callback.answer("Пост не найден или уже опубликован.", show_alert=True)
+        return
+    if not post.get("content"):
+        await callback.answer("В черновике пока нет текста для публикации.", show_alert=True)
         return
     channels = C.all()
     if not channels:
