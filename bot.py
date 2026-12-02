@@ -118,6 +118,7 @@ dp.callback_query.filter(Auth())
 
 def main_kb():
     b = InlineKeyboardBuilder()
+    b.button(text="✨ Generate", callback_data="generate:auto")
     b.button(text="📚 Published Topics", callback_data="published:list:0")
     b.button(text="📝 Drafts", callback_data="drafts:list:0")
     b.button(text="⚙️ Settings", callback_data="settings")
@@ -1216,6 +1217,47 @@ async def generate_post_for_record(message, post_id, edit=False):
     P.update({"content": content, "status": "draft"}, doc_ids=[post_id])
     await deliver_generated_post(message, post_id, content, post["topic"], edit=edit)
 
+
+async def generate_automatic_post(message, post_id, edit=True):
+    post = P.get(doc_id=post_id)
+    if not post or not post.get("system_message"):
+        raise ValueError("The selected System Message is no longer available.")
+
+    P.update({"status": "generating_topic"}, doc_ids=[post_id])
+    duplicate = None
+    for attempt in range(5):
+        prompt = (
+            "Choose exactly one original, specific, useful topic for a Telegram post "
+            "that fits the channel profile and editorial requirements in the System Message. "
+            "Return only the topic title, in one line. Do not write the post, explanations, "
+            "hashtags, or alternatives."
+        )
+        if duplicate:
+            prompt += (
+                "\n\nThe previous suggestion was too similar to an already published topic: "
+                + duplicate["topic"]
+                + ". Choose a clearly different subject and angle. Do not paraphrase it."
+            )
+        topic = await request_llm(
+            prompt, max_tokens=160, system_message=post["system_message"]
+        )
+        topic = " ".join((topic or "").strip().splitlines()).strip()
+        if topic.lower().startswith("topic:"):
+            topic = topic[6:].strip()
+        topic = topic.strip(" -—•")
+        if not topic:
+            raise ValueError("The model returned an empty topic.")
+        duplicate = find_duplicate_topic(topic)
+        if not duplicate:
+            P.update(
+                {"topic": topic, "status": "draft", "topic_attempts": attempt + 1},
+                doc_ids=[post_id],
+            )
+            await generate_post_for_record(message, post_id, edit=edit)
+            return
+    raise ValueError("Could not find a unique topic after 5 attempts. Please try Generate again.")
+
+
 def prompt_selection_kb(post_id):
     presets = load_prompt_presets()
     P.update({"prompt_options": [preset["id"] for preset in presets]}, doc_ids=[post_id])
@@ -1243,6 +1285,27 @@ async def continue_after_prompt_selection(callback, post_id, system_message, pro
         },
         doc_ids=[post_id],
     )
+    if post.get("automatic_topic"):
+        await callback.answer("✅ Prompt selected. 🔎 Choosing a unique topic…")
+        try:
+            await callback.message.edit_text("🔎 Choosing a unique topic…", parse_mode=None)
+            await generate_automatic_post(callback.message, post_id, edit=True)
+        except Exception as error:
+            logging.exception("Automatic topic generation failed")
+            P.update(
+                {
+                    "status": "failed",
+                    "draft_chat_id": callback.message.chat.id,
+                    "draft_message_id": callback.message.message_id,
+                },
+                doc_ids=[post_id],
+            )
+            await callback.message.edit_text(
+                "❌ Generation failed: " + escape_md(str(error)[:1000]),
+                parse_mode=None,
+            )
+        return
+
     duplicate = find_duplicate_topic(post["topic"])
     if duplicate:
         keyboard = InlineKeyboardBuilder()
@@ -1311,6 +1374,56 @@ async def choose_generation_prompt(callback):
         return
     await continue_after_prompt_selection(
         callback, post_id, preset["content"], preset["id"], preset["title"]
+    )
+
+
+
+@dp.callback_query(F.data == "generate:auto")
+async def generate_auto_callback(callback, state: FSMContext):
+    await state.clear()
+    if not get("api_key") or not get("model"):
+        await callback.answer("⚙️ Configure the AI provider, API token, and model first.", show_alert=True)
+        return
+    if not load_prompt_presets():
+        await callback.answer("⚠️ No System Message prompts configured. Add one in Settings first.", show_alert=True)
+        return
+    post_id = P.insert(
+        {"topic": "", "content": "", "status": "selecting_prompt", "automatic_topic": True}
+    )
+    sent = await callback.message.edit_text(
+        "✨ Automatic generation\n\n📄 Choose a System Message:",
+        reply_markup=prompt_selection_kb(post_id),
+        parse_mode=None,
+    )
+    P.update(
+        {"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id},
+        doc_ids=[post_id],
+    )
+    await callback.answer()
+
+
+@dp.message(Command("generate"))
+async def generate_auto_command(message):
+    if not get("api_key") or not get("model"):
+        await message.answer("⚙️ Configure the AI provider, API token, and model first.")
+        return
+    if not load_prompt_presets():
+        await message.answer(
+            "⚠️ No System Message prompts configured. Open Settings → System Messages and create one first.",
+            reply_markup=main_kb(),
+        )
+        return
+    post_id = P.insert(
+        {"topic": "", "content": "", "status": "selecting_prompt", "automatic_topic": True}
+    )
+    sent = await message.answer(
+        "✨ Automatic generation\n\n📄 Choose a System Message:",
+        reply_markup=prompt_selection_kb(post_id),
+        parse_mode=None,
+    )
+    P.update(
+        {"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id},
+        doc_ids=[post_id],
     )
 
 
