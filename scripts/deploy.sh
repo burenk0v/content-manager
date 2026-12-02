@@ -9,7 +9,7 @@ MODE="${1:-}"; PURGE=false
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 install_deps() {
  apt-get update
- DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-venv rsync
+ DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-venv rsync sudo
  python3 -m venv --upgrade "$APP/.venv"
  "$APP/.venv/bin/python" -m pip install --upgrade pip
  "$APP/.venv/bin/python" -m pip install --upgrade --no-cache-dir -r "$APP/requirements.txt"
@@ -30,10 +30,22 @@ install_app() {
  install_deps
  chown -R root:root "$APP"
  chmod 755 "$APP"
+ write_sudoers
  write_service
  systemctl daemon-reload; systemctl enable "$SERVICE"; systemctl restart "$SERVICE"
  systemctl --no-pager --full status "$SERVICE" || true
  echo "Logs: journalctl -u $SERVICE -f"
+}
+
+write_sudoers() {
+ local sudoers_file="/etc/sudoers.d/content-manager-restart"
+ printf '%s ALL=(root) NOPASSWD: /usr/bin/systemctl --no-block restart content-manager.service\\n' "$USER" > "$sudoers_file"
+ chmod 0440 "$sudoers_file"
+ if ! visudo -cf "$sudoers_file"; then
+  rm -f "$sudoers_file"
+  echo "Invalid sudoers rule; service restart permission was not installed." >&2
+  exit 1
+ fi
 }
 
 write_service() {
@@ -51,7 +63,6 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=$APP/.venv/bin/python $APP/bot.py
 Restart=on-failure
 RestartSec=5
-NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
@@ -71,6 +82,9 @@ update_app() {
  [[ "$SRC" == "$APP" ]] || rsync -a --delete --exclude=.git --exclude=.venv "$SRC/" "$APP/"
  chown -R root:root "$APP"
  chmod 755 "$APP"
+ write_sudoers
+ write_service
+ systemctl daemon-reload
  systemctl restart "$SERVICE"
  systemctl --no-pager --full status "$SERVICE" || true
  echo "Code updated. Dependencies and virtual environment were left unchanged."
@@ -90,12 +104,15 @@ case "$MODE" in
   install_deps
   chown -R root:root "$APP"
   chmod 755 "$APP"
+  write_sudoers
+  write_service
+  systemctl daemon-reload
   systemctl restart "$SERVICE" 2>/dev/null || true
   echo "Virtual environment and dependencies installed/updated."
   ;;
  uninstall)
   systemctl disable --now "$SERVICE" 2>/dev/null || true
-  rm -f "/etc/systemd/system/$SERVICE.service"; systemctl daemon-reload; rm -rf "$APP"
+  rm -f "/etc/systemd/system/$SERVICE.service" /etc/sudoers.d/content-manager-restart; systemctl daemon-reload; rm -rf "$APP"
   if [[ "$PURGE" == true ]]; then
    read -r -p "Permanently delete Telegram token, TinyDB data and service account? Type PURGE: " answer
    [[ "$answer" == PURGE ]] || { echo "Purge cancelled; config/data retained."; exit 0; }
