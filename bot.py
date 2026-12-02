@@ -830,14 +830,7 @@ def drafts_page(page=0):
     if not entries:
         text = "Черновиков пока нет."
     else:
-        lines = [f"Черновики · {len(entries)}", "", "Выберите тему:"]
-        for item in current:
-            topic = " ".join(str(item.get("topic", "Без названия")).split())
-            if len(topic) > 48:
-                topic = topic[:45] + "..."
-            status = status_labels.get(item.get("status"), item.get("status", "неизвестно"))
-            b.button(text=f"{status}: {topic}", callback_data=f"drafts:view:{item.doc_id}")
-        text = "\\n".join(lines)
+        text = f"Черновики · {len(entries)}\\n\\nВыберите тему:"
 
     keyboard = InlineKeyboardBuilder()
     for item in current:
@@ -852,7 +845,7 @@ def drafts_page(page=0):
         keyboard.button(text="Вперёд →", callback_data=f"drafts:list:{page + 1}")
     keyboard.button(text="В главное меню", callback_data="home")
     keyboard.adjust(1)
-    if total_pages > 1:
+    if entries and total_pages > 1:
         text += f"\\n\\nСтраница {page + 1}/{total_pages}"
     return text, keyboard.as_markup()
 
@@ -1073,6 +1066,7 @@ async def regenerate_post(callback):
         await generate_post_for_record(callback.message, post_id, edit=True)
     except Exception as error:
         logging.exception("Post regeneration failed")
+        P.update({"status": "failed"}, doc_ids=[post_id])
         await callback.message.answer("Ошибка повторной генерации: " + escape_md(str(error)[:1000]))
 
 @dp.callback_query(F.data.startswith("pub:"))
