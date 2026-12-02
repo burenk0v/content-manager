@@ -8,6 +8,8 @@ Standalone Python Telegram bot. No web UI, HTTP API, Docker, PostgreSQL, or exte
 - Generate channel posts using an OpenAI-compatible API.
 - Configure Base URL, API token, model, and System/Developer Message in Telegram chat.
 - Load bundled System Message presets from the repository's `prompts/` directory or edit a prompt manually in Telegram.
+- Browse the history of published topics from the main menu.
+- Automatically remove the draft, channel picker, and original topic message after successful publication.
 - Restart the systemd service from the Telegram Settings menu.
 - Access restrictions are managed in BotFather using **Restrict bot usage** and **Allowed users**. The bot itself accepts commands and callbacks only in private chats.
 - TinyDB JSON persistence.
