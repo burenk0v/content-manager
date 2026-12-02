@@ -1170,6 +1170,18 @@ async def cancel_draft(callback, bot: Bot):
             )
         except TelegramBadRequest:
             logging.info("Could not delete original topic message for draft %s", post_id)
+    menu_chat_id = post.get("drafts_menu_chat_id")
+    menu_message_id = post.get("drafts_menu_message_id")
+    if menu_chat_id and menu_message_id:
+        try:
+            page = int(post.get("drafts_menu_page", 0))
+            text, markup = drafts_page(page)
+            await bot.edit_message_text(
+                text, chat_id=menu_chat_id, message_id=menu_message_id,
+                reply_markup=markup, parse_mode=None,
+            )
+        except Exception:
+            logging.info("Could not refresh the drafts menu after cancellation")
     await callback.answer("Тема и черновик удалены.")
 
 
