@@ -117,7 +117,14 @@ async def key(m,state: FSMContext): await ask(m,state,Form.key,"Send API token i
 @dp.message(Form.key)
 async def key_save(m,state: FSMContext): await save(m,state,"api_key","API token")
 @dp.message(Command("set_model"))
-async def model(m,state: FSMContext): await ask(m,state,Form.model,"Send model name.")
+async def model(m,state: FSMContext):
+ parts=(m.text or "").split(maxsplit=1)
+ if len(parts)==2 and parts[1].strip():
+  setv("model",parts[1].strip())
+  await state.clear()
+  await m.answer("Model saved.\\n\\n"+await settings_text(),reply_markup=settings_kb())
+ else:
+  await ask(m,state,Form.model,"Send model name, or use /set_model MODEL_ID.")
 @dp.message(Form.model)
 async def model_save(m,state: FSMContext): await save(m,state,"model","Model")
 @dp.message(Command("set_system_message"))
