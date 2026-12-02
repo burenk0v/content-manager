@@ -830,7 +830,7 @@ def drafts_page(page=0):
     if not entries:
         text = "Черновиков пока нет."
     else:
-        text = f"Черновики · {len(entries)}\\n\\nВыберите тему:"
+        text = f"Черновики · {len(entries)}\n\nВыберите тему:"
 
     keyboard = InlineKeyboardBuilder()
     for item in current:
@@ -846,7 +846,7 @@ def drafts_page(page=0):
     keyboard.button(text="В главное меню", callback_data="home")
     keyboard.adjust(1)
     if entries and total_pages > 1:
-        text += f"\\n\\nСтраница {page + 1}/{total_pages}"
+        text += f"\n\nСтраница {page + 1}/{total_pages}"
     return text, keyboard.as_markup()
 
 
@@ -877,7 +877,7 @@ async def open_saved_draft(callback, bot: Bot):
     if status in {"generating", "checking"}:
         label = "Сейчас идёт генерация." if status == "generating" else "Запрос ещё проходит проверку."
         await callback.message.answer(
-            f"{label}\\n\\nТема: {post.get('topic', 'Без названия')}",
+            f"{label}\n\nТема: {post.get('topic', 'Без названия')}",
             parse_mode=None,
         )
         await callback.answer()
@@ -887,12 +887,12 @@ async def open_saved_draft(callback, bot: Bot):
     if post.get("content"):
         keyboard.button(text="Опубликовать", callback_data=f"pub:{post_id}")
         keyboard.button(text="Перегенерить", callback_data=f"regen:{post_id}")
-        rendered = f"*{escape_md(post.get('topic', 'Без названия'))}*\\n\\n{post['content']}"
+        rendered = f"*{escape_md(post.get('topic', 'Без названия'))}*\n\n{post['content']}"
     else:
         keyboard.button(text="Перегенерить", callback_data=f"regen:{post_id}")
         rendered = (
-            f"Ошибка генерации\\n\\n*{escape_md(post.get('topic', 'Без названия'))}*"
-            "\\n\\nУ этого черновика пока нет текста. Можно запустить генерацию повторно."
+            f"Ошибка генерации\n\n*{escape_md(post.get('topic', 'Без названия'))}*"
+            "\n\nУ этого черновика пока нет текста. Можно запустить генерацию повторно."
         )
     keyboard.button(text="Отмена", callback_data=f"draft:cancel:{post_id}")
     keyboard.adjust(2, 1)
@@ -912,7 +912,7 @@ async def open_saved_draft(callback, bot: Bot):
         try:
             sent = await callback.message.answer(rendered, reply_markup=keyboard.as_markup())
         except TelegramBadRequest:
-            plain = f"{post.get('topic', 'Без названия')}\\n\\n{post.get('content') or 'Ошибка генерации. Запустите генерацию повторно.'}"
+            plain = f"{post.get('topic', 'Без названия')}\n\n{post.get('content') or 'Ошибка генерации. Запустите генерацию повторно.'}"
             sent = await callback.message.answer(
                 plain, parse_mode=None, reply_markup=keyboard.as_markup()
             )
