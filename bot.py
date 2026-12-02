@@ -157,6 +157,7 @@ def setting_page(key):
         b.button(text="Load model list", callback_data="models:load")
         b.button(text="Enter model manually", callback_data="model:manual")
     elif key == "system":
+        b.button(text="View System Message", callback_data="system:view")
         b.button(text="Edit System Message", callback_data="cfg:system:edit")
         b.button(text="Clear System Message", callback_data="system:clear")
         b.button(text="Restore built-in default", callback_data="system:default")
@@ -302,6 +303,22 @@ async def configure_setting(callback, state: FSMContext):
         await begin_input(callback, state, next_state, prompt)
         return
     await callback.answer("Unknown setting.", show_alert=True)
+
+
+@dp.callback_query(F.data == "system:view")
+async def view_system(callback):
+    value = get("system_message")
+    if not value:
+        value = "(System Message is empty.)"
+    chunks = [value[i:i + 3900] for i in range(0, len(value), 3900)]
+    await callback.answer()
+    for index, chunk in enumerate(chunks):
+        markup = None
+        if index == len(chunks) - 1:
+            b = InlineKeyboardBuilder()
+            b.button(text="Back to System Message settings", callback_data="cfg:system")
+            markup = b.as_markup()
+        await callback.message.answer(chunk, parse_mode=None, reply_markup=markup)
 
 
 @dp.callback_query(F.data == "system:clear")
@@ -600,7 +617,8 @@ async def deliver_generated_post(message, post_id, content, topic, edit=False):
     b = InlineKeyboardBuilder()
     b.button(text="Опубликовать", callback_data=f"pub:{post_id}")
     b.button(text="Перегенерить", callback_data=f"regen:{post_id}")
-    b.adjust(2)
+    b.button(text="Отмена", callback_data=f"draft:cancel:{post_id}")
+    b.adjust(2, 1)
     rendered = f"*{escape_md(topic)}*\n\n{content}"
     try:
         sent = await message.edit_text(rendered, reply_markup=b.as_markup()) if edit else await message.answer(rendered, reply_markup=b.as_markup())
@@ -615,12 +633,27 @@ async def generate_post_for_record(message, post_id, edit=False):
     if not post:
         await message.answer("Запрос на генерацию не найден.")
         return
+    attempts = list(post.get("attempts", []))
+    if post.get("content") and (not attempts or attempts[-1] != post["content"]):
+        attempts.append(post["content"])
     prompt = (
         "Create exactly one ready-to-publish Telegram channel post about this topic: "
         + post["topic"]
         + ". Follow all System Message requirements. Return only the single post, "
         "without alternatives, explanations, or introductory text. Use valid Telegram Markdown."
     )
+    if attempts:
+        previous = "\n\n".join(
+            f"Previous attempt {index + 1}:\n{attempt}"
+            for index, attempt in enumerate(attempts[-5:])
+        )
+        prompt += (
+            "\n\nIMPORTANT: The following are previous drafts for this same topic. "
+            "Do not repeat them, paraphrase them, or reuse their structure and wording. "
+            "Create a materially different post while still following the System Message.\n\n"
+            + previous
+        )
+    P.update({"attempts": attempts, "status": "generating"}, doc_ids=[post_id])
     content = await request_llm(prompt, max_tokens=1024)
     if not content:
         raise ValueError("The model returned an empty response.")
@@ -651,11 +684,14 @@ async def incoming_topic(message):
         return
     status = await message.answer("Готовлю публикацию…")
     try:
-        await generate_post_for_record(status, post_id)
+        await generate_post_for_record(status, post_id, edit=True)
     except Exception as error:
         logging.exception("Post generation failed")
         P.update({"status": "failed"}, doc_ids=[post_id])
-        await status.answer("Ошибка генерации: " + escape_md(str(error)[:1000]))
+        try:
+            await status.edit_text("Ошибка генерации: " + escape_md(str(error)[:1000]))
+        except TelegramBadRequest:
+            await status.answer("Ошибка генерации: " + escape_md(str(error)[:1000]))
 
 @dp.callback_query(F.data.startswith("dup:"))
 async def duplicate_decision(callback):
@@ -673,11 +709,37 @@ async def duplicate_decision(callback):
     await callback.answer("Генерирую…")
     try:
         await callback.message.edit_text("Повтор подтверждён. Готовлю публикацию…", parse_mode=None)
-        await generate_post_for_record(callback.message, post_id)
+        await generate_post_for_record(callback.message, post_id, edit=True)
     except Exception as error:
         logging.exception("Confirmed duplicate generation failed")
         P.update({"status": "failed"}, doc_ids=[post_id])
         await callback.message.answer("Ошибка генерации: " + escape_md(str(error)[:1000]))
+
+@dp.callback_query(F.data.startswith("draft:cancel:"))
+async def cancel_draft(callback, bot: Bot):
+    post_id = int(callback.data.rsplit(":", 1)[1])
+    post = P.get(doc_id=post_id)
+    if not post:
+        await callback.answer("Черновик уже удалён.")
+        return
+    P.remove(doc_ids=[post_id])
+    try:
+        await bot.delete_message(
+            chat_id=callback.message.chat.id,
+            message_id=callback.message.message_id,
+        )
+    except TelegramBadRequest:
+        pass
+    if post.get("source_chat_id") and post.get("source_message_id"):
+        try:
+            await bot.delete_message(
+                chat_id=post["source_chat_id"],
+                message_id=post["source_message_id"],
+            )
+        except TelegramBadRequest:
+            logging.info("Could not delete original topic message for draft %s", post_id)
+    await callback.answer("Тема и черновик удалены.")
+
 
 @dp.callback_query(F.data.startswith("regen:"))
 async def regenerate_post(callback):
