@@ -3,6 +3,7 @@ import difflib
 import logging
 import os
 import re
+import shutil
 import unicodedata
 from pathlib import Path
 
@@ -24,7 +25,18 @@ logging.basicConfig(level=logging.INFO)
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 DATA = Path(os.getenv("DATA_DIR", "/var/lib/content-manager"))
 DATA.mkdir(parents=True, exist_ok=True)
-PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
+BUNDLED_PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
+PROMPTS_DIR = DATA / "prompts"
+PROMPTS_DIR.mkdir(parents=True, exist_ok=True)
+# Keep user-managed prompts outside the application checkout so deploy updates cannot delete them.
+if BUNDLED_PROMPTS_DIR.is_dir():
+    for bundled_prompt in BUNDLED_PROMPTS_DIR.glob("*.md"):
+        target_prompt = PROMPTS_DIR / bundled_prompt.name
+        if not target_prompt.exists():
+            try:
+                shutil.copy2(bundled_prompt, target_prompt)
+            except OSError:
+                logging.exception("Could not install bundled prompt %s", bundled_prompt)
 DB = TinyDB(DATA / "db.json", ensure_ascii=False)
 S, T, P, C, H, Q = (DB.table("settings"), DB.table("topics"), DB.table("posts"), DB.table("channels"), DB.table("published_topics"), Query())
 
@@ -507,11 +519,12 @@ async def system_save(message, state: FSMContext, bot: Bot):
     await save_setting(message, state, "system_message", "System Message", bot)
 
 
-async def request_llm(user_prompt, max_tokens=1024):
+async def request_llm(user_prompt, max_tokens=1024, system_message=None):
     provider = get("provider", "openai")
     api_key, model_id = get("api_key"), get("model")
     base_url = get("base_url") or None
-    system_message = get("system_message")
+    if system_message is None:
+        system_message = get("system_message")
     if not api_key or not model_id:
         raise ValueError("Configure the API token and model in Settings first.")
 
@@ -873,6 +886,7 @@ def drafts_page(page=0):
     current = entries[start:start + page_size]
 
     status_labels = {
+        "selecting_prompt": "выбор промта",
         "draft": "готов",
         "failed": "ошибка",
         "generating": "генерация",
@@ -927,6 +941,24 @@ async def open_saved_draft(callback, bot: Bot):
     page_match = re.search(r"Страница (\d+)/", callback.message.text or "")
     menu_page = int(page_match.group(1)) - 1 if page_match else 0
     status = post.get("status", "draft")
+    if status == "selecting_prompt":
+        sent = await callback.message.answer(
+            f"Тема получена:\\n{post.get('topic', 'Без названия')}\\n\\nВыберите System Message для генерации:",
+            reply_markup=prompt_selection_kb(post_id),
+            parse_mode=None,
+        )
+        P.update(
+            {
+                "draft_chat_id": sent.chat.id,
+                "draft_message_id": sent.message_id,
+                "drafts_menu_chat_id": callback.message.chat.id,
+                "drafts_menu_message_id": callback.message.message_id,
+                "drafts_menu_page": menu_page,
+            },
+            doc_ids=[post_id],
+        )
+        await callback.answer()
+        return
     if status == "generating":
         await callback.message.answer(
             f"Сейчас идёт генерация.\n\nТема: {post.get('topic', 'Без названия')}",
@@ -1067,11 +1099,122 @@ async def generate_post_for_record(message, post_id, edit=False):
             + previous
         )
     P.update({"attempts": attempts, "status": "generating"}, doc_ids=[post_id])
-    content = await request_llm(prompt, max_tokens=1024)
+    content = await request_llm(
+        prompt, max_tokens=1024, system_message=post.get("system_message", "")
+    )
     if not content:
         raise ValueError("The model returned an empty response.")
     P.update({"content": content, "status": "draft"}, doc_ids=[post_id])
     await deliver_generated_post(message, post_id, content, post["topic"], edit=edit)
+
+def prompt_selection_kb(post_id):
+    presets = load_prompt_presets()
+    keyboard = InlineKeyboardBuilder()
+    for index, preset in enumerate(presets):
+        keyboard.button(
+            text=preset["title"][:60],
+            callback_data=f"prompt:choose:{post_id}:{index}",
+        )
+    keyboard.button(
+        text="Текущий System Message из Settings",
+        callback_data=f"prompt:current:{post_id}",
+    )
+    keyboard.button(text="Отмена", callback_data=f"draft:cancel:{post_id}")
+    keyboard.adjust(1)
+    return keyboard.as_markup()
+
+
+async def continue_after_prompt_selection(callback, post_id, system_message, prompt_id, prompt_title):
+    post = P.get(doc_id=post_id)
+    if not post:
+        await callback.answer("Запрос уже удалён.", show_alert=True)
+        return
+    P.update(
+        {
+            "system_message": system_message,
+            "prompt_id": prompt_id,
+            "prompt_title": prompt_title,
+        },
+        doc_ids=[post_id],
+    )
+    duplicate = find_duplicate_topic(post["topic"])
+    if duplicate:
+        keyboard = InlineKeyboardBuilder()
+        keyboard.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
+        keyboard.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
+        keyboard.adjust(1)
+        P.update(
+            {
+                "status": "checking",
+                "duplicate_topic": duplicate["topic"],
+                "duplicate_score": duplicate["score"],
+                "duplicate_channel": duplicate.get("channel", ""),
+            },
+            doc_ids=[post_id],
+        )
+        rendered = (
+            "Похоже, похожая тема уже публиковалась.\\n"
+            f"Предыдущая тема: {duplicate['topic']}\\nСходство: {duplicate['score']:.0%}"
+            + (f"\\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
+            + "\\nВсё равно сгенерировать пост?"
+        )
+        sent = await callback.message.edit_text(
+            rendered, reply_markup=keyboard.as_markup(), parse_mode=None
+        )
+        P.update(
+            {"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id},
+            doc_ids=[post_id],
+        )
+        await callback.answer("Промт выбран.")
+        return
+
+    P.update({"status": "draft"}, doc_ids=[post_id])
+    await callback.answer("Промт выбран. Генерирую…")
+    try:
+        await callback.message.edit_text("Готовлю публикацию…", parse_mode=None)
+        await generate_post_for_record(callback.message, post_id, edit=True)
+    except Exception as error:
+        logging.exception("Post generation failed")
+        P.update(
+            {
+                "status": "failed",
+                "draft_chat_id": callback.message.chat.id,
+                "draft_message_id": callback.message.message_id,
+            },
+            doc_ids=[post_id],
+        )
+        await callback.message.edit_text(
+            "Ошибка генерации: " + escape_md(str(error)[:1000]),
+            parse_mode=None,
+        )
+
+
+@dp.callback_query(F.data.startswith("prompt:choose:"))
+async def choose_generation_prompt(callback):
+    try:
+        _, _, raw_post_id, raw_index = callback.data.split(":")
+        post_id, index = int(raw_post_id), int(raw_index)
+        presets = load_prompt_presets()
+        preset = presets[index]
+    except (ValueError, IndexError):
+        await callback.answer("Промт не найден. Откройте выбор ещё раз.", show_alert=True)
+        return
+    await continue_after_prompt_selection(
+        callback, post_id, preset["content"], preset["id"], preset["title"]
+    )
+
+
+@dp.callback_query(F.data.startswith("prompt:current:"))
+async def choose_current_prompt(callback):
+    try:
+        post_id = int(callback.data.rsplit(":", 1)[1])
+    except ValueError:
+        await callback.answer("Некорректный запрос.", show_alert=True)
+        return
+    await continue_after_prompt_selection(
+        callback, post_id, get("system_message"), "settings", "System Message из Settings"
+    )
+
 
 @dp.message(F.text & ~F.text.startswith("/"))
 async def incoming_topic(message):
@@ -1081,49 +1224,24 @@ async def incoming_topic(message):
     if not get("api_key") or not get("model"):
         await message.answer("Сначала настройте провайдера, API-токен и модель в Settings.")
         return
-    duplicate = find_duplicate_topic(topic)
-    post_id = P.insert({"topic": topic, "content": "", "status": "checking", "source_chat_id": message.chat.id, "source_message_id": message.message_id})
-    if duplicate:
-        b = InlineKeyboardBuilder()
-        b.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
-        b.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
-        b.adjust(1)
-        P.update(
-            {
-                "duplicate_topic": duplicate["topic"],
-                "duplicate_score": duplicate["score"],
-                "duplicate_channel": duplicate.get("channel", ""),
-            },
-            doc_ids=[post_id],
-        )
-        prompt_message = await message.answer(
-            "Похоже, похожая тема уже публиковалась.\\n"
-            f"Предыдущая тема: {duplicate['topic']}\\nСходство: {duplicate['score']:.0%}"
-            + (f"\\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
-            + "\\nВсё равно сгенерировать пост?", reply_markup=b.as_markup(), parse_mode=None
-        )
-        P.update(
-            {"draft_chat_id": prompt_message.chat.id, "draft_message_id": prompt_message.message_id},
-            doc_ids=[post_id],
-        )
-        return
-    status = await message.answer("Готовлю публикацию…")
-    try:
-        await generate_post_for_record(status, post_id, edit=True)
-    except Exception as error:
-        logging.exception("Post generation failed")
-        P.update(
-            {
-                "status": "failed",
-                "draft_chat_id": status.chat.id,
-                "draft_message_id": status.message_id,
-            },
-            doc_ids=[post_id],
-        )
-        try:
-            await status.edit_text("Ошибка генерации: " + escape_md(str(error)[:1000]))
-        except TelegramBadRequest:
-            await status.answer("Ошибка генерации: " + escape_md(str(error)[:1000]))
+    post_id = P.insert(
+        {
+            "topic": topic,
+            "content": "",
+            "status": "selecting_prompt",
+            "source_chat_id": message.chat.id,
+            "source_message_id": message.message_id,
+        }
+    )
+    sent = await message.answer(
+        f"Тема получена:\\n{topic}\\n\\nВыберите System Message для генерации:",
+        reply_markup=prompt_selection_kb(post_id),
+        parse_mode=None,
+    )
+    P.update(
+        {"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id},
+        doc_ids=[post_id],
+    )
 
 @dp.callback_query(F.data.startswith("dup:"))
 async def duplicate_decision(callback):
