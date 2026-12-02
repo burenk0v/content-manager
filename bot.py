@@ -536,7 +536,7 @@ async def select_model(callback):
 async def test_llm(callback):
     await callback.answer("Testing LLM connection…")
     try:
-        answer = await request_llm("Reply with OK.", max_tokens=16)
+        answer = await request_llm("Reply with OK.", max_tokens=1024)
         result = "LLM connection successful." + (
             "\nResponse: " + escape_md(answer) if answer else "\nThe model returned an empty response."
         )
