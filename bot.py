@@ -3,6 +3,7 @@ import difflib
 import logging
 import os
 import re
+import shutil
 import unicodedata
 from pathlib import Path
 
@@ -24,7 +25,18 @@ logging.basicConfig(level=logging.INFO)
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 DATA = Path(os.getenv("DATA_DIR", "/var/lib/content-manager"))
 DATA.mkdir(parents=True, exist_ok=True)
-PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
+BUNDLED_PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
+PROMPTS_DIR = DATA / "prompts"
+PROMPTS_DIR.mkdir(parents=True, exist_ok=True)
+# Keep user-managed prompts outside the application checkout so deploy updates cannot delete them.
+if BUNDLED_PROMPTS_DIR.is_dir():
+    for bundled_prompt in BUNDLED_PROMPTS_DIR.glob("*.md"):
+        target_prompt = PROMPTS_DIR / bundled_prompt.name
+        if not target_prompt.exists():
+            try:
+                shutil.copy2(bundled_prompt, target_prompt)
+            except OSError:
+                logging.exception("Could not install bundled prompt %s", bundled_prompt)
 DB = TinyDB(DATA / "db.json", ensure_ascii=False)
 S, T, P, C, H, Q = (DB.table("settings"), DB.table("topics"), DB.table("posts"), DB.table("channels"), DB.table("published_topics"), Query())
 
@@ -50,13 +62,6 @@ def load_prompt_presets():
     return presets
 
 
-PROMPT_PRESETS = load_prompt_presets()
-DEFAULT_SYSTEM_MESSAGE = (
-    PROMPT_PRESETS[0]["content"] if PROMPT_PRESETS
-    else "You are a professional content writer. Create engaging, accurate posts for a Telegram channel."
-)
-
-
 def escape_md(value):
     return "".join("\\" + ch if ch in "_*[" + chr(96) + "\\" else ch for ch in str(value))
 
@@ -76,7 +81,7 @@ def setv(key, value):
 
 for key, value in {
     "provider": "openai", "base_url": "", "api_key": "", "model": "",
-    "system_message": DEFAULT_SYSTEM_MESSAGE, "channel_id": "",
+    "channel_id": "",
 }.items():
     if S.get(Q.key == key) is None:
         setv(key, value)
@@ -100,7 +105,8 @@ class Form(StatesGroup):
     base = State()
     key = State()
     model = State()
-    system = State()
+    prompt_name = State()
+    prompt_content = State()
     channel_entry = State()
 
 
@@ -126,16 +132,6 @@ def token_label():
     return token[:3] + "••••" + token[-3:] if len(token) > 8 else "set"
 
 
-def system_label():
-    value = get("system_message")
-    if not value:
-        return "empty — no system instruction"
-    for preset in load_prompt_presets():
-        if value == preset["content"]:
-            return "preset: " + preset["title"]
-    return "built-in default" if value == DEFAULT_SYSTEM_MESSAGE else "custom"
-
-
 async def settings_text(extra=None):
     provider = "Anthropic" if get("provider") == "anthropic" else "OpenAI-compatible"
     lines = [
@@ -144,7 +140,7 @@ async def settings_text(extra=None):
         "Base URL: " + escape_md(get("base_url") or "not set"),
         "API token: " + escape_md(token_label()),
         "Model: " + escape_md(get("model") or "not set"),
-        "System Message: " + escape_md(system_label()),
+        "Prompt presets: " + str(len(load_prompt_presets())),
         "Publishing channels: " + str(len(C)),
     ]
     if extra:
@@ -162,7 +158,7 @@ def settings_kb():
     b.button(text="Base URL", callback_data="cfg:base")
     b.button(text="API Token", callback_data="cfg:key")
     b.button(text="Model", callback_data="cfg:model")
-    b.button(text="System Message", callback_data="cfg:system")
+    b.button(text="System Messages", callback_data="prompts:list")
     b.button(text="Publishing Channels", callback_data="channels")
     b.button(text="Test LLM connection", callback_data="test_llm")
     b.button(text="Restart service", callback_data="service:restart")
@@ -174,24 +170,16 @@ def settings_kb():
 def setting_page(key):
     labels = {
         "base": "API Base URL", "key": "API Token", "model": "Model",
-        "system": "System Message",
     }
     values = {
         "base": get("base_url") or "not set",
         "key": token_label(),
         "model": get("model") or "not set",
-        "system": system_label(),
     }
     b = InlineKeyboardBuilder()
     if key == "model":
         b.button(text="Load model list", callback_data="models:load")
         b.button(text="Enter model manually", callback_data="model:manual")
-    elif key == "system":
-        b.button(text="View System Message", callback_data="system:view")
-        b.button(text="Load prompt preset", callback_data="system:presets")
-        b.button(text="Edit System Message", callback_data="cfg:system:edit")
-        b.button(text="Clear System Message", callback_data="system:clear")
-        b.button(text="Restore built-in default", callback_data="system:default")
     else:
         b.button(text="Edit", callback_data=f"cfg:{key}:edit")
     b.button(text="Back to Settings", callback_data="nav:settings")
@@ -361,7 +349,6 @@ async def configure_setting(callback, state: FSMContext):
         "base": (Form.base, "Send the API Base URL for the selected provider."),
         "key": (Form.key, "Send the API token. Your message will be deleted where possible."),
         "model": (Form.model, "Send the exact model ID used by your provider."),
-        "system": (Form.system, "Send the complete System/Developer Message. Multiple paragraphs are supported."),
     }
     if len(parts) == 3 and parts[2] == "edit" and key in prompts:
         next_state, prompt = prompts[key]
@@ -370,91 +357,236 @@ async def configure_setting(callback, state: FSMContext):
     await callback.answer("Unknown setting.", show_alert=True)
 
 
-def system_view_page(page):
-    value = get("system_message") or "(System Message is empty.)"
-    chunks = [value[i:i + 3600] for i in range(0, len(value), 3600)] or ["(System Message is empty.)"]
-    page = max(0, min(page, len(chunks) - 1))
-    b = InlineKeyboardBuilder()
-    if page > 0:
-        b.button(text="← Previous", callback_data=f"system:view:{page - 1}")
-    if page < len(chunks) - 1:
-        b.button(text="Next →", callback_data=f"system:view:{page + 1}")
-    b.button(text="Back to System Message settings", callback_data="cfg:system")
-    b.adjust(2, 1)
-    text = chunks[page]
-    if len(chunks) > 1:
-        text += f"\\n\\nPage {page + 1}/{len(chunks)}"
-    return text, b.as_markup()
+def prompt_file(prompt_id):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", prompt_id):
+        return None
+    return PROMPTS_DIR / f"{prompt_id}.md"
 
 
-@dp.callback_query(F.data.startswith("system:view"))
-async def view_system(callback):
-    page = 0
-    if callback.data != "system:view":
-        try:
-            page = int(callback.data.rsplit(":", 1)[1])
-        except (ValueError, IndexError):
-            page = 0
-    text, markup = system_view_page(page)
-    await callback.message.edit_text(text, parse_mode=None, reply_markup=markup)
-    await callback.answer()
+def write_prompt(prompt_id, title, content):
+    path = prompt_file(prompt_id)
+    if path is None:
+        raise ValueError("Invalid prompt name.")
+    path.write_text(f"<!-- title: {title} -->\n\n{content.strip()}\n", encoding="utf-8")
 
 
-@dp.callback_query(F.data == "system:presets")
-async def show_system_presets(callback):
-    presets = load_prompt_presets()
-    if not presets:
-        await callback.message.edit_text(
-            "No prompt presets found in the prompts directory.",
-            reply_markup=setting_page("system")[1],
-            parse_mode=None,
+def prompt_library_kb():
+    keyboard = InlineKeyboardBuilder()
+    for preset in load_prompt_presets():
+        keyboard.button(
+            text=preset["title"][:60],
+            callback_data=f"prompts:item:{preset['id']}",
         )
-        await callback.answer()
-        return
-    b = InlineKeyboardBuilder()
-    for index, preset in enumerate(presets):
-        b.button(text=preset["title"][:60], callback_data=f"prompt:load:{index}")
-    b.button(text="Back to System Message settings", callback_data="cfg:system")
-    b.adjust(1)
-    await callback.message.edit_text("Choose a prompt preset to load:", reply_markup=b.as_markup())
+    keyboard.button(text="Create prompt", callback_data="prompts:create")
+    keyboard.button(text="Back to Settings", callback_data="nav:settings")
+    keyboard.adjust(1)
+    return keyboard.as_markup()
+
+
+@dp.callback_query(F.data == "prompts:list")
+async def show_prompt_library(callback, state: FSMContext):
+    await state.clear()
+    presets = load_prompt_presets()
+    message = "System Message prompts\n\n"
+    message += "\n".join(item["title"] for item in presets)
+    if not presets:
+        message += "No prompts yet. Create the first one."
+    await callback.message.edit_text(
+        message, reply_markup=prompt_library_kb(), parse_mode=None
+    )
     await callback.answer()
 
 
-@dp.callback_query(F.data.startswith("prompt:load:"))
-async def load_system_preset(callback):
-    try:
-        index = int(callback.data.rsplit(":", 1)[1])
-        presets = load_prompt_presets()
-        preset = presets[index]
-    except (ValueError, IndexError):
-        await callback.answer("Prompt preset not found.", show_alert=True)
+def prompt_item_kb(prompt_id):
+    keyboard = InlineKeyboardBuilder()
+    keyboard.button(text="View", callback_data=f"prompts:view:{prompt_id}:0")
+    keyboard.button(text="Edit", callback_data=f"prompts:edit:{prompt_id}")
+    keyboard.button(text="Delete", callback_data=f"prompts:delete:{prompt_id}")
+    keyboard.button(text="Back to prompts", callback_data="prompts:list")
+    keyboard.adjust(1)
+    return keyboard.as_markup()
+
+
+@dp.callback_query(F.data.startswith("prompts:item:"))
+async def show_prompt_item(callback):
+    prompt_id = callback.data.rsplit(":", 1)[1]
+    preset = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
+    if not preset:
+        await callback.answer("Prompt not found.", show_alert=True)
         return
-    setv("system_message", preset["content"])
-    text, markup = setting_page("system")
     await callback.message.edit_text(
-        text + "\n\nPreset loaded: " + escape_md(preset["title"]),
-        reply_markup=markup,
+        f"{preset['title']}\n\nPrompt ID: {prompt_id}",
+        reply_markup=prompt_item_kb(prompt_id),
     )
-    await callback.answer("Prompt preset loaded.")
+    await callback.answer()
 
 
-@dp.callback_query(F.data == "system:clear")
-async def clear_system(callback):
-    setv("system_message", "")
-    text, markup = setting_page("system")
+def prompt_view_page(prompt_id, page):
+    preset = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
+    if not preset:
+        return None, None
+    chunks = [preset["content"][i:i + 3500] for i in range(0, len(preset["content"]), 3500)] or [""]
+    page = max(0, min(page, len(chunks) - 1))
+    keyboard = InlineKeyboardBuilder()
+    if page:
+        keyboard.button(text="← Previous", callback_data=f"prompts:view:{prompt_id}:{page - 1}")
+    if page < len(chunks) - 1:
+        keyboard.button(text="Next →", callback_data=f"prompts:view:{prompt_id}:{page + 1}")
+    keyboard.button(text="Back", callback_data=f"prompts:item:{prompt_id}")
+    keyboard.adjust(2, 1)
+    content = f"{preset['title']}\n\n{chunks[page]}"
+    if len(chunks) > 1:
+        content += f"\n\nPage {page + 1}/{len(chunks)}"
+    return content, keyboard.as_markup()
+
+
+@dp.callback_query(F.data.startswith("prompts:view:"))
+async def view_prompt(callback):
+    try:
+        _, _, prompt_id, raw_page = callback.data.split(":", 3)
+        page = int(raw_page)
+    except ValueError:
+        await callback.answer("Invalid prompt.", show_alert=True)
+        return
+    content, keyboard = prompt_view_page(prompt_id, page)
+    if content is None:
+        await callback.answer("Prompt not found.", show_alert=True)
+        return
+    await callback.message.edit_text(content, parse_mode=None, reply_markup=keyboard)
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("prompts:edit:"))
+async def edit_prompt(callback, state: FSMContext):
+    prompt_id = callback.data.rsplit(":", 1)[1]
+    preset = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
+    if not preset:
+        await callback.answer("Prompt not found.", show_alert=True)
+        return
+    await state.set_state(Form.prompt_name)
+    await state.update_data(
+        prompt_id=prompt_id,
+        old_prompt_id=prompt_id,
+        prompt_title=preset["title"],
+        menu_message_id=callback.message.message_id,
+        menu_chat_id=callback.message.chat.id,
+    )
+    keyboard = InlineKeyboardBuilder()
+    keyboard.button(text="Cancel", callback_data="prompts:list")
     await callback.message.edit_text(
-        text + "\n\nSystem Message cleared. No system instruction will be sent.",
-        reply_markup=markup,
+        f"Send the prompt name (or the same name to keep it), then the updated text for *{escape_md(preset['title'])}*.",
+        reply_markup=keyboard.as_markup(),
     )
-    await callback.answer("System Message cleared.")
+    await callback.answer()
 
 
-@dp.callback_query(F.data == "system:default")
-async def restore_system(callback):
-    setv("system_message", DEFAULT_SYSTEM_MESSAGE)
-    text, markup = setting_page("system")
-    await callback.message.edit_text(text + "\n\nBuilt-in default restored.", reply_markup=markup)
-    await callback.answer("Default restored.")
+@dp.callback_query(F.data == "prompts:create")
+async def create_prompt(callback, state: FSMContext):
+    await state.set_state(Form.prompt_name)
+    await state.update_data(
+        menu_message_id=callback.message.message_id,
+        menu_chat_id=callback.message.chat.id,
+    )
+    keyboard = InlineKeyboardBuilder()
+    keyboard.button(text="Cancel", callback_data="prompts:list")
+    await callback.message.edit_text(
+        "Send a name for the new prompt. This name will be shown when choosing a prompt for a topic.",
+        reply_markup=keyboard.as_markup(),
+    )
+    await callback.answer()
+
+
+@dp.message(Form.prompt_name)
+async def prompt_name_received(message, state: FSMContext, bot: Bot):
+    title = (message.text or "").strip()
+    if not title:
+        await message.answer("Prompt name cannot be empty. Try again or send /cancel.")
+        return
+    await state.update_data(prompt_title=title)
+    await state.set_state(Form.prompt_content)
+    keyboard = InlineKeyboardBuilder()
+    keyboard.button(text="Cancel", callback_data="prompts:list")
+    await edit_menu(
+        bot, state,
+        f"Send the System Message text for *{escape_md(title)}*.",
+        keyboard.as_markup(),
+    )
+
+
+@dp.message(Form.prompt_content)
+async def prompt_content_received(message, state: FSMContext, bot: Bot):
+    content = (message.text or "").strip()
+    if not content:
+        await message.answer("Prompt text cannot be empty. Try again or send /cancel.")
+        return
+    data = await state.get_data()
+    old_prompt_id = data.get("old_prompt_id")
+    title = " ".join(data.get("prompt_title", "").replace("-->", "").split())
+    base = re.sub(
+        r"[^a-z0-9]+", "-",
+        unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower(),
+    ).strip("-")
+    base = (base or "prompt")[:55]
+    prompt_id = base
+    suffix = 2
+    while prompt_file(prompt_id).exists() and prompt_id != old_prompt_id:
+        prompt_id = f"{base[:58-len(str(suffix))]}-{suffix}"
+        suffix += 1
+    try:
+        write_prompt(prompt_id, title, content)
+        if old_prompt_id and old_prompt_id != prompt_id:
+            old_path = prompt_file(old_prompt_id)
+            if old_path and old_path.is_file():
+                old_path.unlink()
+    except (OSError, ValueError):
+        logging.exception("Could not save prompt %s", prompt_id)
+        await message.answer("Could not save the prompt. Please try again.")
+        return
+    updated = await edit_menu(
+        bot, state,
+        f"Prompt *{escape_md(title)}* saved.",
+        prompt_item_kb(prompt_id),
+    )
+    await state.clear()
+    if not updated:
+        await message.answer("Prompt saved.", reply_markup=prompt_library_kb())
+
+
+@dp.callback_query(F.data.startswith("prompts:delete:"))
+async def confirm_delete_prompt(callback):
+    prompt_id = callback.data.rsplit(":", 1)[1]
+    preset = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
+    if not preset:
+        await callback.answer("Prompt not found.", show_alert=True)
+        return
+    keyboard = InlineKeyboardBuilder()
+    keyboard.button(text="Yes, delete", callback_data=f"prompts:delete-confirm:{prompt_id}")
+    keyboard.button(text="Cancel", callback_data=f"prompts:item:{prompt_id}")
+    keyboard.adjust(1)
+    await callback.message.edit_text(
+        f"Delete prompt *{escape_md(preset['title'])}*? This cannot be undone.",
+        reply_markup=keyboard.as_markup(),
+    )
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("prompts:delete-confirm:"))
+async def delete_prompt(callback):
+    prompt_id = callback.data.rsplit(":", 1)[1]
+    path = prompt_file(prompt_id)
+    if path is None or not path.is_file():
+        await callback.answer("Prompt not found.", show_alert=True)
+        return
+    try:
+        path.unlink()
+    except OSError:
+        logging.exception("Could not delete prompt %s", prompt_id)
+        await callback.answer("Could not delete prompt.", show_alert=True)
+        return
+    await callback.message.edit_text(
+        "Prompt deleted.", reply_markup=prompt_library_kb(), parse_mode=None
+    )
+    await callback.answer("Deleted.")
 
 
 @dp.message(Command("set_base_url"))
@@ -496,22 +628,12 @@ async def model_save(message, state: FSMContext, bot: Bot):
     await save_setting(message, state, "model", "Model", bot)
 
 
-@dp.message(Command("set_system_message"))
-async def system_command(message, state: FSMContext):
-    await state.set_state(Form.system)
-    await message.answer("Send the complete System/Developer Message. Send /cancel to abort.")
-
-
-@dp.message(Form.system)
-async def system_save(message, state: FSMContext, bot: Bot):
-    await save_setting(message, state, "system_message", "System Message", bot)
-
-
-async def request_llm(user_prompt, max_tokens=1024):
+async def request_llm(user_prompt, max_tokens=1024, system_message=None):
     provider = get("provider", "openai")
     api_key, model_id = get("api_key"), get("model")
     base_url = get("base_url") or None
-    system_message = get("system_message")
+    if system_message is None:
+        system_message = ""
     if not api_key or not model_id:
         raise ValueError("Configure the API token and model in Settings first.")
 
@@ -873,6 +995,7 @@ def drafts_page(page=0):
     current = entries[start:start + page_size]
 
     status_labels = {
+        "selecting_prompt": "выбор промта",
         "draft": "готов",
         "failed": "ошибка",
         "generating": "генерация",
@@ -927,6 +1050,24 @@ async def open_saved_draft(callback, bot: Bot):
     page_match = re.search(r"Страница (\d+)/", callback.message.text or "")
     menu_page = int(page_match.group(1)) - 1 if page_match else 0
     status = post.get("status", "draft")
+    if status == "selecting_prompt":
+        sent = await callback.message.answer(
+            f"Тема получена:\n{post.get('topic', 'Без названия')}\n\nВыберите System Message для генерации:",
+            reply_markup=prompt_selection_kb(post_id),
+            parse_mode=None,
+        )
+        P.update(
+            {
+                "draft_chat_id": sent.chat.id,
+                "draft_message_id": sent.message_id,
+                "drafts_menu_chat_id": callback.message.chat.id,
+                "drafts_menu_message_id": callback.message.message_id,
+                "drafts_menu_page": menu_page,
+            },
+            doc_ids=[post_id],
+        )
+        await callback.answer()
+        return
     if status == "generating":
         await callback.message.answer(
             f"Сейчас идёт генерация.\n\nТема: {post.get('topic', 'Без названия')}",
@@ -1067,11 +1208,111 @@ async def generate_post_for_record(message, post_id, edit=False):
             + previous
         )
     P.update({"attempts": attempts, "status": "generating"}, doc_ids=[post_id])
-    content = await request_llm(prompt, max_tokens=1024)
+    content = await request_llm(
+        prompt, max_tokens=1024, system_message=post.get("system_message", get("system_message"))
+    )
     if not content:
         raise ValueError("The model returned an empty response.")
     P.update({"content": content, "status": "draft"}, doc_ids=[post_id])
     await deliver_generated_post(message, post_id, content, post["topic"], edit=edit)
+
+def prompt_selection_kb(post_id):
+    presets = load_prompt_presets()
+    P.update({"prompt_options": [preset["id"] for preset in presets]}, doc_ids=[post_id])
+    keyboard = InlineKeyboardBuilder()
+    for index, preset in enumerate(presets):
+        keyboard.button(
+            text=preset["title"][:60],
+            callback_data=f"prompt:choose:{post_id}:{index}",
+        )
+    keyboard.button(text="Отмена", callback_data=f"draft:cancel:{post_id}")
+    keyboard.adjust(1)
+    return keyboard.as_markup()
+
+
+async def continue_after_prompt_selection(callback, post_id, system_message, prompt_id, prompt_title):
+    post = P.get(doc_id=post_id)
+    if not post:
+        await callback.answer("Запрос уже удалён.", show_alert=True)
+        return
+    P.update(
+        {
+            "system_message": system_message,
+            "prompt_id": prompt_id,
+            "prompt_title": prompt_title,
+        },
+        doc_ids=[post_id],
+    )
+    duplicate = find_duplicate_topic(post["topic"])
+    if duplicate:
+        keyboard = InlineKeyboardBuilder()
+        keyboard.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
+        keyboard.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
+        keyboard.adjust(1)
+        P.update(
+            {
+                "status": "checking",
+                "duplicate_topic": duplicate["topic"],
+                "duplicate_score": duplicate["score"],
+                "duplicate_channel": duplicate.get("channel", ""),
+            },
+            doc_ids=[post_id],
+        )
+        rendered = (
+            "Похоже, похожая тема уже публиковалась.\n"
+            f"Предыдущая тема: {duplicate['topic']}\nСходство: {duplicate['score']:.0%}"
+            + (f"\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
+            + "\nВсё равно сгенерировать пост?"
+        )
+        sent = await callback.message.edit_text(
+            rendered, reply_markup=keyboard.as_markup(), parse_mode=None
+        )
+        P.update(
+            {"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id},
+            doc_ids=[post_id],
+        )
+        await callback.answer("Промт выбран.")
+        return
+
+    P.update({"status": "draft"}, doc_ids=[post_id])
+    await callback.answer("Промт выбран. Генерирую…")
+    try:
+        await callback.message.edit_text("Готовлю публикацию…", parse_mode=None)
+        await generate_post_for_record(callback.message, post_id, edit=True)
+    except Exception as error:
+        logging.exception("Post generation failed")
+        P.update(
+            {
+                "status": "failed",
+                "draft_chat_id": callback.message.chat.id,
+                "draft_message_id": callback.message.message_id,
+            },
+            doc_ids=[post_id],
+        )
+        await callback.message.edit_text(
+            "Ошибка генерации: " + escape_md(str(error)[:1000]),
+            parse_mode=None,
+        )
+
+
+@dp.callback_query(F.data.startswith("prompt:choose:"))
+async def choose_generation_prompt(callback):
+    try:
+        _, _, raw_post_id, raw_index = callback.data.split(":")
+        post_id, index = int(raw_post_id), int(raw_index)
+        post = P.get(doc_id=post_id)
+        options = post.get("prompt_options", []) if post else []
+        prompt_id = options[index]
+        preset = next(
+            item for item in load_prompt_presets() if item["id"] == prompt_id
+        )
+    except (ValueError, IndexError, StopIteration):
+        await callback.answer("Промт не найден. Откройте выбор ещё раз.", show_alert=True)
+        return
+    await continue_after_prompt_selection(
+        callback, post_id, preset["content"], preset["id"], preset["title"]
+    )
+
 
 @dp.message(F.text & ~F.text.startswith("/"))
 async def incoming_topic(message):
@@ -1081,49 +1322,30 @@ async def incoming_topic(message):
     if not get("api_key") or not get("model"):
         await message.answer("Сначала настройте провайдера, API-токен и модель в Settings.")
         return
-    duplicate = find_duplicate_topic(topic)
-    post_id = P.insert({"topic": topic, "content": "", "status": "checking", "source_chat_id": message.chat.id, "source_message_id": message.message_id})
-    if duplicate:
-        b = InlineKeyboardBuilder()
-        b.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
-        b.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
-        b.adjust(1)
-        P.update(
-            {
-                "duplicate_topic": duplicate["topic"],
-                "duplicate_score": duplicate["score"],
-                "duplicate_channel": duplicate.get("channel", ""),
-            },
-            doc_ids=[post_id],
-        )
-        prompt_message = await message.answer(
-            "Похоже, похожая тема уже публиковалась.\\n"
-            f"Предыдущая тема: {duplicate['topic']}\\nСходство: {duplicate['score']:.0%}"
-            + (f"\\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
-            + "\\nВсё равно сгенерировать пост?", reply_markup=b.as_markup(), parse_mode=None
-        )
-        P.update(
-            {"draft_chat_id": prompt_message.chat.id, "draft_message_id": prompt_message.message_id},
-            doc_ids=[post_id],
+    if not load_prompt_presets():
+        await message.answer(
+            "No System Message prompts configured. Open Settings → System Messages and create one first.",
+            reply_markup=main_kb(),
         )
         return
-    status = await message.answer("Готовлю публикацию…")
-    try:
-        await generate_post_for_record(status, post_id, edit=True)
-    except Exception as error:
-        logging.exception("Post generation failed")
-        P.update(
-            {
-                "status": "failed",
-                "draft_chat_id": status.chat.id,
-                "draft_message_id": status.message_id,
-            },
-            doc_ids=[post_id],
-        )
-        try:
-            await status.edit_text("Ошибка генерации: " + escape_md(str(error)[:1000]))
-        except TelegramBadRequest:
-            await status.answer("Ошибка генерации: " + escape_md(str(error)[:1000]))
+    post_id = P.insert(
+        {
+            "topic": topic,
+            "content": "",
+            "status": "selecting_prompt",
+            "source_chat_id": message.chat.id,
+            "source_message_id": message.message_id,
+        }
+    )
+    sent = await message.answer(
+        f"Тема получена:\n{topic}\n\nВыберите System Message для генерации:",
+        reply_markup=prompt_selection_kb(post_id),
+        parse_mode=None,
+    )
+    P.update(
+        {"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id},
+        doc_ids=[post_id],
+    )
 
 @dp.callback_query(F.data.startswith("dup:"))
 async def duplicate_decision(callback):

@@ -6,8 +6,9 @@ Standalone Python Telegram bot. No web UI, HTTP API, Docker, PostgreSQL, or exte
 - Publish a forwarded/source Telegram message by replying to it with `/publish`.
 - Manage generation topics in Telegram.
 - Generate channel posts using an OpenAI-compatible API.
-- Configure Base URL, API token, model, and System/Developer Message in Telegram chat.
-- Load bundled System Message presets from the repository's `prompts/` directory or edit a prompt manually in Telegram.
+- Configure Base URL, API token, and model in Telegram chat.
+- Manage named System Message prompts in Settings: view, edit (including the name), create, or delete them. Choose a prompt for each topic before generation; the selected prompt is saved with the draft and reused for regeneration.
+- Bundled prompts are loaded from the repository's `prompts/` directory into `/var/lib/content-manager/prompts`. Runtime prompt files are preserved across application updates.
 - Browse the history of published topics from the main menu.
 - Browse saved drafts from the main menu, reopen them with publishing/regeneration/cancel controls, and retry failed generations.
 - Automatically remove the draft, channel picker, and original topic message after successful publication.
@@ -23,9 +24,9 @@ sudo bash scripts/deploy.sh install
 The installer asks only for `BOT_TOKEN`. Configure allowed users in BotFather before using the bot. The LLM connection is configured in the bot itself.
 
 ## Commands
-`/start`, `/settings`, `/set_base_url`, `/set_api_key`, `/set_model`, `/set_system_message`, `/set_channel`, `/topic_add`, `/topics`, `/topic_delete ID`, `/generate`, `/publish`, `/cancel`.
+`/start`, `/settings`, `/set_base_url`, `/set_api_key`, `/set_model`, `/set_channel`, `/topic_add`, `/topics`, `/topic_delete ID`, `/generate`, `/publish`, `/cancel`.
 
-Setting commands ask for the value in the next message. In **Settings → System Message → Load prompt preset**, choose a bundled prompt from `prompts/*.md`; selecting one replaces the active System Message. Add more Markdown files to that directory to provide additional presets (an optional first line `<!-- title: Display name -->` sets the menu label). The prompt files are stored beside `bot.py` and are deployed with the application. You can also edit the active prompt manually. To publish a message, reply to it with `/publish`. The bot must be an administrator in the destination channel.
+Setting commands ask for the value in the next message. In **Settings → System Messages**, manage the prompt library: view, edit the name and text, create, and delete prompts. Prompt files use Markdown; an optional first line `<!-- title: Display name -->` sets the menu label. The repository's `prompts/*.md` files are bundled defaults; user-managed copies live in `/var/lib/content-manager/prompts` and are preserved across updates. To publish a message, reply to it with `/publish`. The bot must be an administrator in the destination channel.
 
 ## Operations
 ```bash
