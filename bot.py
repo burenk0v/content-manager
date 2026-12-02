@@ -814,7 +814,7 @@ async def test_llm(callback):
 
 
 def drafts_page(page=0):
-    entries = sorted(P.all(), key=lambda item: item.doc_id, reverse=True)
+    entries = sorted((item for item in P.all() if item.get("status") != "published"), key=lambda item: item.doc_id, reverse=True)
     page_size = 8
     total_pages = max(1, (len(entries) + page_size - 1) // page_size)
     page = max(0, min(page, total_pages - 1))
@@ -915,7 +915,12 @@ async def open_saved_draft(callback, bot: Bot):
                 rendered, reply_markup=keyboard.as_markup(), parse_mode=None
             )
         P.update(
-            {"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id},
+            {
+                "draft_chat_id": sent.chat.id,
+                "draft_message_id": sent.message_id,
+                "drafts_menu_chat_id": callback.message.chat.id,
+                "drafts_menu_message_id": callback.message.message_id,
+            },
             doc_ids=[post_id],
         )
         await callback.answer()
@@ -955,7 +960,12 @@ async def open_saved_draft(callback, bot: Bot):
                 plain, parse_mode=None, reply_markup=keyboard.as_markup()
             )
     P.update(
-        {"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id},
+        {
+            "draft_chat_id": sent.chat.id,
+            "draft_message_id": sent.message_id,
+            "drafts_menu_chat_id": callback.message.chat.id,
+            "drafts_menu_message_id": callback.message.message_id,
+        },
         doc_ids=[post_id],
     )
     await callback.answer()
@@ -1105,6 +1115,18 @@ async def cancel_draft(callback, bot: Bot):
             )
         except TelegramBadRequest:
             logging.info("Could not delete original topic message for draft %s", post_id)
+    menu_chat_id = post.get("drafts_menu_chat_id")
+    menu_message_id = post.get("drafts_menu_message_id")
+    if menu_chat_id and menu_message_id:
+        try:
+            page = int(post.get("drafts_menu_page", 0))
+            text, markup = drafts_page(page)
+            await bot.edit_message_text(
+                text, chat_id=menu_chat_id, message_id=menu_message_id,
+                reply_markup=markup, parse_mode=None,
+            )
+        except Exception:
+            logging.info("Could not refresh the drafts menu after cancellation")
     await callback.answer("Тема и черновик удалены.")
 
 
