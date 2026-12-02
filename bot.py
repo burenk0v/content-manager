@@ -77,8 +77,6 @@ class Form(StatesGroup):
     key = State()
     model = State()
     system = State()
-    channel = State()
-    topic = State()
     channel_entry = State()
 
 
@@ -250,8 +248,8 @@ async def home_callback(callback, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(
         "*Content Manager* — Telegram-only AI content assistant.\n\n"
-        "Configure LLM: tap Settings or use /settings. Add topics: /topic_add. "
-        "Set channel: /set_channel. Publish a message by replying to it with /publish.",
+        "Configure the System Message, LLM and publishing channels in Settings. "
+        "Send a topic as a message to generate a post.",
         reply_markup=main_kb(),
     )
     await callback.answer()
@@ -373,45 +371,6 @@ async def system_command(message, state: FSMContext):
 @dp.message(Form.system)
 async def system_save(message, state: FSMContext, bot: Bot):
     await save_setting(message, state, "system_message", "System Message", bot)
-
-
-@dp.message(Command("topic_add"))
-async def topic_add(message, state: FSMContext):
-    await state.set_state(Form.topic)
-    await message.answer("Send topic for AI generation. Send /cancel to abort.")
-
-
-@dp.message(Form.topic)
-async def topic_save(message, state: FSMContext):
-    name = (message.text or "").strip()
-    if not name:
-        await message.answer("Topic cannot be empty.")
-        return
-    topic_id = T.insert({"name": name})
-    await state.clear()
-    await message.answer(
-        f"Added topic #{topic_id}: {name}",
-        parse_mode=None,
-    )
-
-
-async def list_topics(message):
-    items = T.all()
-    if not items:
-        await message.answer("No topics yet. Use /topic_add.", parse_mode=None)
-        return
-    body = "Topics\n" + "\n".join(
-        f"{item.doc_id}. {item['name']}" for item in items
-    )
-    await message.answer(
-        body + "\nDelete with /topic_delete ID",
-        parse_mode=None,
-    )
-
-
-@dp.message(Command("topics"))
-async def topics_command(message):
-    await list_topics(message)
 
 
 async def request_llm(user_prompt, max_tokens=1024):
