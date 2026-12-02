@@ -7,6 +7,14 @@ MODE="${1:-}"; PURGE=false
 [[ $# -le 2 ]] || { echo "Usage: $0 {install|update|deps|uninstall [--purge]}"; exit 2; }
 [[ $EUID -eq 0 ]] || exec sudo bash "$0" "$@"
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
+preserve_prompt_presets() {
+ local source_dir="$1"
+ [[ -d "$source_dir" ]] || return 0
+ install -d -o "$USER" -g "$USER" -m 750 "$DATA/prompts"
+ rsync -a --ignore-existing "$source_dir/" "$DATA/prompts/"
+ chown -R "$USER:$USER" "$DATA/prompts"
+}
+
 install_deps() {
  apt-get update
  DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-venv rsync sudo
@@ -26,7 +34,10 @@ install_app() {
  id "$USER" >/dev/null 2>&1 || useradd --system --home "$DATA" --create-home --shell /usr/sbin/nologin "$USER"
  install -d -o "$USER" -g "$USER" -m 750 "$DATA" "$APP"
  systemctl stop "$SERVICE" 2>/dev/null || true
+ preserve_prompt_presets "$APP/prompts"
  [[ "$SRC" == "$APP" ]] || rsync -a --delete --exclude=.git --exclude=.venv "$SRC/" "$APP/"
+ preserve_prompt_presets "$SRC/prompts"
+ preserve_prompt_presets "$SRC/prompts"
  install_deps
  chown -R root:root "$APP"
  chmod 755 "$APP"
