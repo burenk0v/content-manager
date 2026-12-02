@@ -374,7 +374,7 @@ def write_prompt(prompt_id, title, content):
     path = prompt_file(prompt_id)
     if path is None:
         raise ValueError("Invalid prompt name.")
-    path.write_text(f"<!-- title: {title} -->\\n\\n{content.strip()}\\n", encoding="utf-8")
+    path.write_text(f"<!-- title: {title} -->\n\n{content.strip()}\n", encoding="utf-8")
 
 
 def prompt_library_kb():
@@ -393,8 +393,8 @@ def prompt_library_kb():
 @dp.callback_query(F.data == "prompts:list")
 async def show_prompt_library(callback):
     presets = load_prompt_presets()
-    message = "*System Message prompts*\\n\\n"
-    message += "\\n".join(f"• {escape_md(item['title'])}" for item in presets)
+    message = "*System Message prompts*\n\n"
+    message += "\n".join(f"• {escape_md(item['title'])}" for item in presets)
     if not presets:
         message += "No prompts yet. Create the first one."
     await callback.message.edit_text(
@@ -421,7 +421,7 @@ async def show_prompt_item(callback):
         await callback.answer("Prompt not found.", show_alert=True)
         return
     await callback.message.edit_text(
-        f"*{escape_md(preset['title'])}*\\n\\nPrompt ID: {prompt_id}",
+        f"*{escape_md(preset['title'])}*\n\nPrompt ID: {prompt_id}",
         reply_markup=prompt_item_kb(prompt_id),
     )
     await callback.answer()
@@ -440,9 +440,9 @@ def prompt_view_page(prompt_id, page):
         keyboard.button(text="Next →", callback_data=f"prompts:view:{prompt_id}:{page + 1}")
     keyboard.button(text="Back", callback_data=f"prompts:item:{prompt_id}")
     keyboard.adjust(2, 1)
-    content = f"{preset['title']}\\n\\n{chunks[page]}"
+    content = f"{preset['title']}\n\n{chunks[page]}"
     if len(chunks) > 1:
-        content += f"\\n\\nPage {page + 1}/{len(chunks)}"
+        content += f"\n\nPage {page + 1}/{len(chunks)}"
     return content, keyboard.as_markup()
 
 
@@ -479,7 +479,7 @@ async def edit_prompt(callback, state: FSMContext):
     keyboard = InlineKeyboardBuilder()
     keyboard.button(text="Cancel", callback_data="prompts:list")
     await callback.message.edit_text(
-        f"Send the new text for prompt *{escape_md(preset['title'])}*.\\nThe existing prompt will be replaced.",
+        f"Send the new text for prompt *{escape_md(preset['title'])}*.\nThe existing prompt will be replaced.",
         reply_markup=keyboard.as_markup(),
     )
     await callback.answer()
