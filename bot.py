@@ -387,8 +387,8 @@ def prompt_library_kb():
 async def show_prompt_library(callback, state: FSMContext):
     await state.clear()
     presets = load_prompt_presets()
-    message = "*System Message prompts*\n\n"
-    message += "\n".join(f"• {escape_md(item['title'])}" for item in presets)
+    message = "System Message prompts\n\n"
+    message += "\n".join(item["title"] for item in presets)
     if not presets:
         message += "No prompts yet. Create the first one."
     await callback.message.edit_text(
@@ -415,7 +415,7 @@ async def show_prompt_item(callback):
         await callback.answer("Prompt not found.", show_alert=True)
         return
     await callback.message.edit_text(
-        f"*{escape_md(preset['title'])}*\n\nPrompt ID: {prompt_id}",
+        f"{preset['title']}\n\nPrompt ID: {prompt_id}",
         reply_markup=prompt_item_kb(prompt_id),
     )
     await callback.answer()
@@ -1218,6 +1218,7 @@ async def generate_post_for_record(message, post_id, edit=False):
 
 def prompt_selection_kb(post_id):
     presets = load_prompt_presets()
+    P.update({"prompt_options": [preset["id"] for preset in presets]}, doc_ids=[post_id])
     keyboard = InlineKeyboardBuilder()
     for index, preset in enumerate(presets):
         keyboard.button(
@@ -1299,9 +1300,13 @@ async def choose_generation_prompt(callback):
     try:
         _, _, raw_post_id, raw_index = callback.data.split(":")
         post_id, index = int(raw_post_id), int(raw_index)
-        presets = load_prompt_presets()
-        preset = presets[index]
-    except (ValueError, IndexError):
+        post = P.get(doc_id=post_id)
+        options = post.get("prompt_options", []) if post else []
+        prompt_id = options[index]
+        preset = next(
+            item for item in load_prompt_presets() if item["id"] == prompt_id
+        )
+    except (ValueError, IndexError, StopIteration):
         await callback.answer("Промт не найден. Откройте выбор ещё раз.", show_alert=True)
         return
     await continue_after_prompt_selection(
