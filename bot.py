@@ -136,23 +136,23 @@ async def settings_text(extra=None):
     provider = "Anthropic" if get("provider") == "anthropic" else "OpenAI-compatible"
     lines = [
         "*Settings*",
-        "Provider: " + escape_md(provider),
-        "Base URL: " + escape_md(get("base_url") or "not set"),
-        "API token: " + escape_md(token_label()),
-        "Model: " + escape_md(get("model") or "not set"),
-        "Prompt presets: " + str(len(load_prompt_presets())),
-        "Publishing channels: " + str(len(C)),
+        "🔌 Provider: " + escape_md(provider),
+        "🌐 Base URL: " + escape_md(get("base_url") or "not set"),
+        "🔑 API token: " + escape_md(token_label()),
+        "🤖 Model: " + escape_md(get("model") or "not set"),
+        "📄 Prompts: " + str(len(load_prompt_presets())),
+        "📢 Publishing channels: " + str(len(C)),
     ]
     if extra:
         lines.extend(["", escape_md(extra)])
-    lines.extend(["", "Choose a setting to edit or test the LLM connection."])
+    lines.extend(["", "Choose a setting to edit or test the AI provider connection."])
     return "\n".join(lines)
 
 
 def settings_kb():
     b = InlineKeyboardBuilder()
     b.button(
-        text="Provider: " + ("Anthropic" if get("provider") == "anthropic" else "OpenAI-compatible"),
+        text="🔌 Provider: " + ("Anthropic" if get("provider") == "anthropic" else "OpenAI-compatible"),
         callback_data="provider:toggle",
     )
     b.button(text="🌐 Base URL", callback_data="cfg:base")
@@ -314,7 +314,7 @@ async def back_to_settings(callback, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(await settings_text(), reply_markup=settings_kb())
     if callback.data == "nav:cancel":
-        await callback.answer("Cancelled.")
+        await callback.answer("❌ Cancelled.")
     else:
         await callback.answer()
 
@@ -324,7 +324,7 @@ async def cancel_command(message, state: FSMContext, bot: Bot):
     updated = await edit_menu(bot, state, await settings_text(), settings_kb())
     await state.clear()
     if not updated:
-        await message.answer("Cancelled.", reply_markup=main_kb())
+        await message.answer("❌ Cancelled.", reply_markup=main_kb())
 
 
 @dp.callback_query(F.data == "provider:toggle")
@@ -333,7 +333,7 @@ async def toggle_provider(callback, state: FSMContext):
     MODEL_CACHE = []
     setv("provider", "anthropic" if get("provider") != "anthropic" else "openai")
     await callback.message.edit_text(await settings_text(), reply_markup=settings_kb())
-    await callback.answer("Provider changed.")
+    await callback.answer("🔌 Provider updated.")
 
 
 @dp.callback_query(F.data.startswith("cfg:"))
@@ -387,10 +387,10 @@ def prompt_library_kb():
 async def show_prompt_library(callback, state: FSMContext):
     await state.clear()
     presets = load_prompt_presets()
-    message = "System Message prompts\n\n"
+    message = "📄 *System Message Prompts*\n\n"
     message += "\n".join(item["title"] for item in presets)
     if not presets:
-        message += "No prompts yet. Create the first one."
+        message += "📭 No prompts yet. Create your first prompt below."
     await callback.message.edit_text(
         message, reply_markup=prompt_library_kb(), parse_mode=None
     )
@@ -500,7 +500,7 @@ async def create_prompt(callback, state: FSMContext):
 async def prompt_name_received(message, state: FSMContext, bot: Bot):
     title = (message.text or "").strip()
     if not title:
-        await message.answer("Prompt name cannot be empty. Try again or send /cancel.")
+        await message.answer("⚠️ Prompt name cannot be empty. Try again or send /cancel.")
         return
     await state.update_data(prompt_title=title)
     await state.set_state(Form.prompt_content)
@@ -517,7 +517,7 @@ async def prompt_name_received(message, state: FSMContext, bot: Bot):
 async def prompt_content_received(message, state: FSMContext, bot: Bot):
     content = (message.text or "").strip()
     if not content:
-        await message.answer("Prompt text cannot be empty. Try again or send /cancel.")
+        await message.answer("⚠️ Prompt text cannot be empty. Try again or send /cancel.")
         return
     data = await state.get_data()
     old_prompt_id = data.get("old_prompt_id")
@@ -540,7 +540,7 @@ async def prompt_content_received(message, state: FSMContext, bot: Bot):
                 old_path.unlink()
     except (OSError, ValueError):
         logging.exception("Could not save prompt %s", prompt_id)
-        await message.answer("Could not save the prompt. Please try again.")
+        await message.answer("❌ Could not save the prompt. Please try again.")
         return
     updated = await edit_menu(
         bot, state,
@@ -549,7 +549,7 @@ async def prompt_content_received(message, state: FSMContext, bot: Bot):
     )
     await state.clear()
     if not updated:
-        await message.answer("Prompt saved.", reply_markup=prompt_library_kb())
+        await message.answer("✅ Prompt saved.", reply_markup=prompt_library_kb())
 
 
 @dp.callback_query(F.data.startswith("prompts:delete:"))
@@ -584,7 +584,7 @@ async def delete_prompt(callback):
         await callback.answer("Could not delete prompt.", show_alert=True)
         return
     await callback.message.edit_text(
-        "Prompt deleted.", reply_markup=prompt_library_kb(), parse_mode=None
+        "🗑️ Prompt deleted.", reply_markup=prompt_library_kb(), parse_mode=None
     )
     await callback.answer("Deleted.")
 
@@ -617,7 +617,7 @@ async def model_command(message, state: FSMContext):
     if len(args) == 2 and args[1].strip():
         setv("model", args[1].strip())
         await state.clear()
-        await message.answer("Model saved.", reply_markup=settings_kb())
+        await message.answer("✅ Model saved.", reply_markup=settings_kb())
     else:
         await state.set_state(Form.model)
         await message.answer("Send model name or use /set_model MODEL_ID. Send /cancel to abort.")
@@ -719,7 +719,7 @@ async def show_models(callback):
         b.button(text="Back to Model settings", callback_data="cfg:model")
         b.adjust(1)
         await callback.message.edit_text(
-            "Could not load models automatically. Enter the model ID manually or retry.\n\n"
+            "⚠️ Could not load models automatically. Enter the model ID manually or try again.\n\n"
             + escape_md(str(error)[:700]),
             reply_markup=b.as_markup(),
         )
@@ -745,7 +745,7 @@ async def select_model(callback):
     setv("model", selected)
     text, markup = setting_page("model")
     await callback.message.edit_text(text + "\n\nModel saved.", reply_markup=markup)
-    await callback.answer("Model selected.")
+    await callback.answer("✅ Model selected.")
 
 
 def normalize_topic(value):
@@ -794,7 +794,7 @@ async def channel_add(callback, state: FSMContext):
     )
     b = InlineKeyboardBuilder()
     b.button(text="❌ Cancel", callback_data="channels")
-    await callback.message.edit_text("📢 Send the @username of a public channel or its numeric chat_id (например, -1001234567890).", reply_markup=b.as_markup(), parse_mode=None)
+    await callback.message.edit_text("📢 Send the @username of a public channel or its numeric chat_id (e.g. -1001234567890).", reply_markup=b.as_markup(), parse_mode=None)
     await callback.answer()
 
 @dp.message(Form.channel_entry)
@@ -804,8 +804,8 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
         channel_ref.startswith("@") or re.fullmatch(r"-?[0-9]+", channel_ref)
     ):
         await message.answer(
-            "Отправьте только @username публичного канала или числовой chat_id "
-            "(например, -1001234567890). Название вводить не нужно."
+            "Send only the @username of a public channel or its numeric chat_id "
+            "(e.g. -1001234567890). You do not need to enter the channel title."
         )
         return
 
@@ -816,7 +816,7 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
         logging.info("Could not resolve publishing channel %r: %s", channel_ref, error)
         await message.answer(
             "❌ Could not find the channel. Check the @username or numeric chat_id. "
-            "Для приватного канала используйте chat_id."
+            "For a private channel, use its chat_id."
         )
         return
 
@@ -829,14 +829,14 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
     except Exception as error:
         logging.info("Could not inspect bot membership in channel %s: %s", chat.id, error)
         await message.answer(
-            "❌ Could not verify the bot's permissions in this channel. Добавьте бота в канал "
+            "❌ Could not verify the bot's permissions in this channel. Add the bot to the channel "
             "as an administrator and try again."
         )
         return
 
     if bot_member.status not in {"administrator", "creator"}:
         await message.answer(
-            "⚠️ The bot is not an administrator in this channel. Добавьте его "
+            "⚠️ The bot is not an administrator in this channel. Add it "
             "as an administrator with permission to post messages."
         )
         return
@@ -875,7 +875,7 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
     keyboard.button(text="➕ Add Channel", callback_data="channel:add")
     keyboard.button(text="⚙️ Back to Settings", callback_data="nav:settings")
     keyboard.adjust(1)
-    menu_text = f"Канал «{channel_name}» сохранён.\n\n📢 Publishing Channels"
+    menu_text = f"✅ Channel '{channel_name}' saved.\n\n📢 Publishing Channels"
     try:
         if menu_message_id and menu_chat_id:
             await bot.edit_message_text(
@@ -890,7 +890,7 @@ async def channel_entry_save(message, state: FSMContext, bot: Bot):
     except Exception:
         logging.exception("Could not return to publishing channels menu")
         await message.answer(
-            f"Канал «{channel_name}» сохранён.",
+            f"✅ Channel '{channel_name}' saved.",
             reply_markup=keyboard.as_markup(),
             parse_mode=None,
         )
@@ -924,7 +924,7 @@ async def channel_delete(callback):
 
 @dp.callback_query(F.data == "test_llm")
 async def test_llm(callback):
-    await callback.answer("Testing LLM connection…")
+    await callback.answer("🧪 Testing AI provider connection…")
     try:
         answer = await request_llm("Reply with OK.", max_tokens=1024)
         result = "LLM connection successful." + (
@@ -971,7 +971,7 @@ def published_topics_page(page=0):
     b.button(text="🏠 Main Menu", callback_data="home")
     b.adjust(2, 1)
     if total_pages > 1:
-        text += f"\n\nСтраница {page + 1}/{total_pages}"
+        text += f"\n\n📄 Page {page + 1}/{total_pages}"
     return text, b.as_markup()
 
 
@@ -1011,7 +1011,7 @@ def drafts_page(page=0):
         topic = " ".join(str(item.get("topic", "Untitled")).split())
         if len(topic) > 48:
             topic = topic[:45] + "..."
-        status = status_labels.get(item.get("status"), item.get("status", "неизвестно"))
+        status = status_labels.get(item.get("status"), item.get("status", "unknown"))
         keyboard.button(text=f"{status}: {topic}", callback_data=f"drafts:view:{item.doc_id}")
     if page > 0:
         keyboard.button(text="⬅️ Previous", callback_data=f"drafts:list:{page - 1}")
@@ -1020,7 +1020,7 @@ def drafts_page(page=0):
     keyboard.button(text="🏠 Main Menu", callback_data="home")
     keyboard.adjust(1)
     if entries and total_pages > 1:
-        text += f"\n\nСтраница {page + 1}/{total_pages}"
+        text += f"\n\n📄 Page {page + 1}/{total_pages}"
     return text, keyboard.as_markup()
 
 
@@ -1047,7 +1047,7 @@ async def open_saved_draft(callback, bot: Bot):
         await callback.answer("⚠️ This draft has already been deleted.", show_alert=True)
         return
 
-    page_match = re.search(r"Страница (\d+)/", callback.message.text or "")
+    page_match = re.search(r"Page (\d+)/", callback.message.text or "")
     menu_page = int(page_match.group(1)) - 1 if page_match else 0
     status = post.get("status", "draft")
     if status == "selecting_prompt":
@@ -1070,7 +1070,7 @@ async def open_saved_draft(callback, bot: Bot):
         return
     if status == "generating":
         await callback.message.answer(
-            f"⏳ Generation is in progress.\n\nТема: {post.get('topic', 'Untitled')}",
+            f"⏳ Generation is in progress.\n\nTopic: {post.get('topic', 'Untitled')}",
             parse_mode=None,
         )
         await callback.answer()
@@ -1079,18 +1079,18 @@ async def open_saved_draft(callback, bot: Bot):
         duplicate_topic = post.get("duplicate_topic")
         if duplicate_topic:
             keyboard = InlineKeyboardBuilder()
-            keyboard.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
-            keyboard.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
+            keyboard.button(text="✅ Yes, Continue", callback_data=f"dup:yes:{post_id}")
+            keyboard.button(text="❌ No, Cancel", callback_data=f"dup:no:{post_id}")
             keyboard.adjust(1)
             rendered = (
                 "⚠️ A similar topic may have been published before.\n"
                 f"Previous topic: {duplicate_topic}\n"
                 f"Similarity: {post.get('duplicate_score', 0):.0%}"
-                + (f"\nКанал: {post['duplicate_channel']}" if post.get("duplicate_channel") else "")
+                + (f"\nChannel: {post['duplicate_channel']}" if post.get("duplicate_channel") else "")
                 + "\nGenerate the post anyway?"
             )
         else:
-            rendered = f"🔎 The request is still being checked.\n\nТема: {post.get('topic', 'Untitled')}"
+            rendered = f"🔎 The request is still being checked.\n\nTopic: {post.get('topic', 'Untitled')}"
             keyboard = InlineKeyboardBuilder()
             keyboard.button(text="❌ Cancel", callback_data=f"draft:cancel:{post_id}")
         chat_id = post.get("draft_chat_id")
@@ -1130,7 +1130,7 @@ async def open_saved_draft(callback, bot: Bot):
         keyboard.button(text="🔄 Regenerate", callback_data=f"regen:{post_id}")
         rendered = (
             f"❌ Generation failed\n\n*{escape_md(post.get('topic', 'Untitled'))}*"
-            "\n\nУ этого черновика пока нет текста. Можно запустить генерацию повторно."
+            "\n\nThis draft has no content yet. You can try generating it again."
         )
     keyboard.button(text="❌ Cancel", callback_data=f"draft:cancel:{post_id}")
     keyboard.adjust(2, 1)
@@ -1150,7 +1150,7 @@ async def open_saved_draft(callback, bot: Bot):
         try:
             sent = await callback.message.answer(rendered, reply_markup=keyboard.as_markup())
         except TelegramBadRequest:
-            plain = f"{post.get('topic', 'Untitled')}\n\n{post.get('content') or '❌ Generation failed. Запустите генерацию повторно.'}"
+            plain = f"{post.get('topic', 'Untitled')}\n\n{post.get('content') or '❌ Generation failed. Please try again.'}"
             sent = await callback.message.answer(
                 plain, parse_mode=None, reply_markup=keyboard.as_markup()
             )
@@ -1185,7 +1185,7 @@ async def deliver_generated_post(message, post_id, content, topic, edit=False):
 async def generate_post_for_record(message, post_id, edit=False):
     post = P.get(doc_id=post_id)
     if not post:
-        await message.answer("Запрос на генерацию не найден.")
+        await message.answer("❌ Generation request not found.")
         return
     attempts = list(post.get("attempts", []))
     if post.get("content") and (not attempts or attempts[-1] != post["content"]):
@@ -1246,8 +1246,8 @@ async def continue_after_prompt_selection(callback, post_id, system_message, pro
     duplicate = find_duplicate_topic(post["topic"])
     if duplicate:
         keyboard = InlineKeyboardBuilder()
-        keyboard.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
-        keyboard.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
+        keyboard.button(text="✅ Yes, Continue", callback_data=f"dup:yes:{post_id}")
+        keyboard.button(text="❌ No, Cancel", callback_data=f"dup:no:{post_id}")
         keyboard.adjust(1)
         P.update(
             {
@@ -1261,7 +1261,7 @@ async def continue_after_prompt_selection(callback, post_id, system_message, pro
         rendered = (
             "⚠️ A similar topic may have been published before.\n"
             f"Previous topic: {duplicate['topic']}\nSimilarity: {duplicate['score']:.0%}"
-            + (f"\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
+            + (f"\nChannel: {duplicate['channel']}" if duplicate.get("channel") else "")
             + "\nGenerate the post anyway?"
         )
         sent = await callback.message.edit_text(
@@ -1362,7 +1362,7 @@ async def duplicate_decision(callback):
         return
     await callback.answer("⏳ Generating…")
     try:
-        await callback.message.edit_text("Повтор подтверждён. ✍️ Preparing your post…", parse_mode=None)
+        await callback.message.edit_text("✅ Confirmed. ✍️ Preparing your post…", parse_mode=None)
         await generate_post_for_record(callback.message, post_id, edit=True)
     except Exception as error:
         logging.exception("Confirmed duplicate generation failed")
@@ -1417,7 +1417,7 @@ async def regenerate_post(callback):
     if post.get("status") == "generating":
         await callback.answer("⏳ Generation is already in progress.", show_alert=True)
         return
-    await callback.answer("Перегенерирую…")
+    await callback.answer("🔄 Regenerating…")
     try:
         await generate_post_for_record(callback.message, post_id, edit=True)
     except Exception as error:
