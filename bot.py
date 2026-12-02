@@ -1,6 +1,9 @@
 import asyncio
+import difflib
 import logging
 import os
+import re
+import unicodedata
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher, F
@@ -22,7 +25,7 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 DATA = Path(os.getenv("DATA_DIR", "/var/lib/content-manager"))
 DATA.mkdir(parents=True, exist_ok=True)
 DB = TinyDB(DATA / "db.json", ensure_ascii=False)
-S, T, P, Q = DB.table("settings"), DB.table("topics"), DB.table("posts"), Query()
+S, T, P, C, H, Q = (DB.table("settings"), DB.table("topics"), DB.table("posts"), DB.table("channels"), DB.table("published_topics"), Query())
 
 DEFAULT_SYSTEM_MESSAGE = (
     "You are a professional content writer. Create engaging, accurate posts "
@@ -54,6 +57,11 @@ for key, value in {
     if S.get(Q.key == key) is None:
         setv(key, value)
 
+# Migrate the previous single-channel setting into the manually managed registry.
+legacy_channel = get("channel_id")
+if legacy_channel and len(C) == 0:
+    C.insert({"name": legacy_channel, "chat_id": legacy_channel})
+
 
 class Auth(BaseFilter):
     async def __call__(self, event):
@@ -69,8 +77,7 @@ class Form(StatesGroup):
     key = State()
     model = State()
     system = State()
-    channel = State()
-    topic = State()
+    channel_entry = State()
 
 
 MODEL_CACHE = []
@@ -82,9 +89,7 @@ dp.callback_query.filter(Auth())
 def main_kb():
     b = InlineKeyboardBuilder()
     b.button(text="Settings", callback_data="settings")
-    b.button(text="Topics", callback_data="topics")
-    b.button(text="Generate", callback_data="generate")
-    b.adjust(2, 1)
+    b.adjust(1)
     return b.as_markup()
 
 
@@ -111,7 +116,7 @@ async def settings_text(extra=None):
         "API token: " + escape_md(token_label()),
         "Model: " + escape_md(get("model") or "not set"),
         "System Message: " + escape_md(system_label()),
-        "Publishing channel: " + escape_md(get("channel_id") or "not set"),
+        "Publishing channels: " + str(len(C)),
     ]
     if extra:
         lines.extend(["", escape_md(extra)])
@@ -129,7 +134,7 @@ def settings_kb():
     b.button(text="API Token", callback_data="cfg:key")
     b.button(text="Model", callback_data="cfg:model")
     b.button(text="System Message", callback_data="cfg:system")
-    b.button(text="Publishing Channel", callback_data="cfg:channel")
+    b.button(text="Publishing Channels", callback_data="channels")
     b.button(text="Test LLM connection", callback_data="test_llm")
     b.button(text="Back to main menu", callback_data="home")
     b.adjust(1, 2, 2, 1, 1, 1)
@@ -139,14 +144,13 @@ def settings_kb():
 def setting_page(key):
     labels = {
         "base": "API Base URL", "key": "API Token", "model": "Model",
-        "system": "System Message", "channel": "Publishing Channel",
+        "system": "System Message",
     }
     values = {
         "base": get("base_url") or "not set",
         "key": token_label(),
         "model": get("model") or "not set",
         "system": system_label(),
-        "channel": get("channel_id") or "not set",
     }
     b = InlineKeyboardBuilder()
     if key == "model":
@@ -217,8 +221,8 @@ async def save_setting(message, state, key, label, bot):
 async def start(message):
     await message.answer(
         "*Content Manager* — Telegram-only AI content assistant.\n\n"
-        "Configure LLM: tap Settings or use /settings. Add topics: /topic_add. "
-        "Set channel: /set_channel. Publish a message by replying to it with /publish.",
+        "Configure the System Message, LLM and publishing channels in Settings. "
+        "Send a topic as a message to generate a post.",
         reply_markup=main_kb(),
     )
 
@@ -244,8 +248,8 @@ async def home_callback(callback, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(
         "*Content Manager* — Telegram-only AI content assistant.\n\n"
-        "Configure LLM: tap Settings or use /settings. Add topics: /topic_add. "
-        "Set channel: /set_channel. Publish a message by replying to it with /publish.",
+        "Configure the System Message, LLM and publishing channels in Settings. "
+        "Send a topic as a message to generate a post.",
         reply_markup=main_kb(),
     )
     await callback.answer()
@@ -292,7 +296,6 @@ async def configure_setting(callback, state: FSMContext):
         "key": (Form.key, "Send the API token. Your message will be deleted where possible."),
         "model": (Form.model, "Send the exact model ID used by your provider."),
         "system": (Form.system, "Send the complete System/Developer Message. Multiple paragraphs are supported."),
-        "channel": (Form.channel, "Send channel @username or numeric chat ID. The bot must be a channel administrator."),
     }
     if len(parts) == 3 and parts[2] == "edit" and key in prompts:
         next_state, prompt = prompts[key]
@@ -368,56 +371,6 @@ async def system_command(message, state: FSMContext):
 @dp.message(Form.system)
 async def system_save(message, state: FSMContext, bot: Bot):
     await save_setting(message, state, "system_message", "System Message", bot)
-
-
-@dp.message(Command("set_channel"))
-async def channel_command(message, state: FSMContext):
-    await state.set_state(Form.channel)
-    await message.answer("Send channel @username or numeric chat ID. Send /cancel to abort.")
-
-
-@dp.message(Form.channel)
-async def channel_save(message, state: FSMContext, bot: Bot):
-    await save_setting(message, state, "channel_id", "Channel", bot)
-
-
-@dp.message(Command("topic_add"))
-async def topic_add(message, state: FSMContext):
-    await state.set_state(Form.topic)
-    await message.answer("Send topic for AI generation. Send /cancel to abort.")
-
-
-@dp.message(Form.topic)
-async def topic_save(message, state: FSMContext):
-    name = (message.text or "").strip()
-    if not name:
-        await message.answer("Topic cannot be empty.")
-        return
-    topic_id = T.insert({"name": name})
-    await state.clear()
-    await message.answer(
-        f"Added topic #{topic_id}: {name}",
-        parse_mode=None,
-    )
-
-
-async def list_topics(message):
-    items = T.all()
-    if not items:
-        await message.answer("No topics yet. Use /topic_add.", parse_mode=None)
-        return
-    body = "Topics\n" + "\n".join(
-        f"{item.doc_id}. {item['name']}" for item in items
-    )
-    await message.answer(
-        body + "\nDelete with /topic_delete ID",
-        parse_mode=None,
-    )
-
-
-@dp.message(Command("topics"))
-async def topics_command(message):
-    await list_topics(message)
 
 
 async def request_llm(user_prompt, max_tokens=1024):
@@ -539,6 +492,96 @@ async def select_model(callback):
     await callback.answer("Model selected.")
 
 
+def normalize_topic(value):
+    value = unicodedata.normalize("NFKC", value).casefold()
+    tokens = re.findall(r"[^\W_]+", value, flags=re.UNICODE)
+    stop = {"и", "в", "во", "на", "для", "по", "с", "о", "об", "the", "a", "an", "of", "to", "in", "on", "and"}
+    return " ".join(sorted(token for token in tokens if token not in stop))
+
+def topic_similarity(left, right):
+    a, b = normalize_topic(left), normalize_topic(right)
+    if not a or not b:
+        return 0.0
+    sequence = difflib.SequenceMatcher(None, a, b).ratio()
+    ta, tb = set(a.split()), set(b.split())
+    jaccard = len(ta & tb) / len(ta | tb) if ta | tb else 0.0
+    return max(sequence, jaccard)
+
+def find_duplicate_topic(topic):
+    best = None
+    for row in H:
+        score = topic_similarity(topic, row.get("topic", ""))
+        if best is None or score > best["score"]:
+            best = {"topic": row.get("topic", ""), "score": score, "channel": row.get("channel_name", "")}
+    return best if best and best["score"] >= 0.90 else None
+
+@dp.callback_query(F.data == "channels")
+async def channels_menu(callback, state: FSMContext):
+    await state.clear()
+    b = InlineKeyboardBuilder()
+    channels = C.all()
+    for item in channels:
+        b.button(text=item["name"][:60], callback_data=f"channel:view:{item.doc_id}")
+    b.button(text="Добавить канал", callback_data="channel:add")
+    b.button(text="Назад к настройкам", callback_data="nav:settings")
+    b.adjust(1)
+    text = "Каналы публикации" if channels else "Каналы публикации\nСписок пока пуст."
+    await callback.message.edit_text(text, reply_markup=b.as_markup(), parse_mode=None)
+    await callback.answer()
+
+@dp.callback_query(F.data == "channel:add")
+async def channel_add(callback, state: FSMContext):
+    await state.set_state(Form.channel_entry)
+    b = InlineKeyboardBuilder()
+    b.button(text="Отмена", callback_data="channels")
+    await callback.message.edit_text("Отправьте канал в формате:\nНазвание | @username или -1001234567890", reply_markup=b.as_markup(), parse_mode=None)
+    await callback.answer()
+
+@dp.message(Form.channel_entry)
+async def channel_entry_save(message, state: FSMContext):
+    value = (message.text or "").strip()
+    if "|" not in value:
+        await message.answer("Формат: Название | @username или -1001234567890")
+        return
+    name, chat_id = (part.strip() for part in value.split("|", 1))
+    if not name or not chat_id or not (chat_id.startswith("@") or re.fullmatch(r"-?\d+", chat_id)):
+        await message.answer("Укажите название и @username либо числовой ID канала.")
+        return
+    existing = C.get(Q.chat_id == chat_id)
+    if existing:
+        C.update({"name": name}, doc_ids=[existing.doc_id])
+    else:
+        C.insert({"name": name, "chat_id": chat_id})
+    await state.clear()
+    await message.answer("Настройки канала сохранены.", reply_markup=main_kb())
+
+@dp.callback_query(F.data.startswith("channel:view:"))
+async def channel_view(callback):
+    doc_id = int(callback.data.rsplit(":", 1)[1])
+    item = C.get(doc_id=doc_id)
+    if not item:
+        await callback.answer("Канал не найден.", show_alert=True)
+        return
+    b = InlineKeyboardBuilder()
+    b.button(text="Удалить канал", callback_data=f"channel:delete:{doc_id}")
+    b.button(text="Назад к каналам", callback_data="channels")
+    b.adjust(1)
+    await callback.message.edit_text(f"{item['name']}\n{item['chat_id']}", reply_markup=b.as_markup(), parse_mode=None)
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("channel:delete:"))
+async def channel_delete(callback):
+    doc_id = int(callback.data.rsplit(":", 1)[1])
+    C.remove(doc_ids=[doc_id])
+    await callback.answer("Канал удалён.")
+    b = InlineKeyboardBuilder()
+    for item in C.all():
+        b.button(text=item["name"][:60], callback_data=f"channel:view:{item.doc_id}")
+    b.button(text="Добавить канал", callback_data="channel:add")
+    b.button(text="Назад к настройкам", callback_data="nav:settings")
+    b.adjust(1)
+    await callback.message.edit_text("Каналы публикации", reply_markup=b.as_markup(), parse_mode=None)
+
 @dp.callback_query(F.data == "test_llm")
 async def test_llm(callback):
     await callback.answer("Testing LLM connection…")
@@ -553,142 +596,154 @@ async def test_llm(callback):
     await callback.message.edit_text(await settings_text(result), reply_markup=settings_kb())
 
 
-@dp.callback_query(F.data == "topics")
-async def topics_callback(callback):
-    items = T.all()
-    if not items:
-        text = "No topics yet. Use /topic_add."
-    else:
-        text = "Topics\n" + "\n".join(
-            f"{item.doc_id}. {item['name']}" for item in items
-        ) + "\n\nDelete with /topic_delete ID"
+async def deliver_generated_post(message, post_id, content, topic, edit=False):
     b = InlineKeyboardBuilder()
-    b.button(text="Back to main menu", callback_data="home")
+    b.button(text="Опубликовать", callback_data=f"pub:{post_id}")
+    b.button(text="Перегенерить", callback_data=f"regen:{post_id}")
+    b.adjust(2)
+    rendered = f"*{escape_md(topic)}*\n\n{content}"
     try:
-        await callback.message.edit_text(
-            text, reply_markup=b.as_markup(), parse_mode=None
-        )
-    except TelegramBadRequest as error:
-        if "message is not modified" not in str(error).lower():
-            logging.exception("Could not open Topics menu")
-            await callback.answer("Could not open Topics. Check bot logs.", show_alert=True)
-            return
-    await callback.answer()
+        sent = await message.edit_text(rendered, reply_markup=b.as_markup()) if edit else await message.answer(rendered, reply_markup=b.as_markup())
+    except TelegramBadRequest:
+        logging.warning("Generated text contains invalid Telegram Markdown; retrying as plain text")
+        plain = f"{topic}\n\n{content}"
+        sent = await message.edit_text(plain, reply_markup=b.as_markup(), parse_mode=None) if edit else await message.answer(plain, reply_markup=b.as_markup(), parse_mode=None)
+    P.update({"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id}, doc_ids=[post_id])
 
-
-@dp.message(Command("topic_delete"))
-async def topic_delete(message):
-    args = (message.text or "").split()
-    if len(args) != 2 or not args[1].isdigit():
-        await message.answer("Usage: /topic_delete ID")
+async def generate_post_for_record(message, post_id, edit=False):
+    post = P.get(doc_id=post_id)
+    if not post:
+        await message.answer("Запрос на генерацию не найден.")
         return
-    await message.answer("Deleted." if T.remove(doc_ids=[int(args[1])]) else "Topic not found.")
+    prompt = (
+        "Create exactly one ready-to-publish Telegram channel post about this topic: "
+        + post["topic"]
+        + ". Follow all System Message requirements. Return only the single post, "
+        "without alternatives, explanations, or introductory text. Use valid Telegram Markdown."
+    )
+    content = await request_llm(prompt, max_tokens=1024)
+    if not content:
+        raise ValueError("The model returned an empty response.")
+    P.update({"content": content, "status": "draft"}, doc_ids=[post_id])
+    await deliver_generated_post(message, post_id, content, post["topic"], edit=edit)
 
-
-@dp.message(Command("generate"))
-async def generate_command(message):
-    items = T.all()
-    if not items:
-        await message.answer("Add a topic first with /topic_add.")
+@dp.message(F.text & ~F.text.startswith("/"))
+async def incoming_topic(message):
+    topic = (message.text or "").strip()
+    if not topic:
         return
-    b = InlineKeyboardBuilder()
-    for item in items:
-        b.button(text=item["name"][:60], callback_data=f"gen:{item.doc_id}")
-    b.adjust(1)
-    await message.answer("Choose a topic:", reply_markup=b.as_markup())
-
-
-@dp.callback_query(F.data == "generate")
-async def generate_callback(callback):
-    items = T.all()
-    b = InlineKeyboardBuilder()
-    if not items:
-        text = "Add a topic first with /topic_add."
-    else:
-        text = "Choose a topic:"
-        for item in items:
-            b.button(text=item["name"][:60], callback_data=f"gen:{item.doc_id}")
-        b.adjust(1)
-    b.button(text="Back to main menu", callback_data="home")
-    try:
-        await callback.message.edit_text(
-            text, reply_markup=b.as_markup(), parse_mode=None
-        )
-    except TelegramBadRequest as error:
-        if "message is not modified" not in str(error).lower():
-            logging.exception("Could not open Generate menu")
-            await callback.answer("Could not open Generate. Check bot logs.", show_alert=True)
-            return
-    await callback.answer()
-
-
-@dp.callback_query(F.data.startswith("gen:"))
-async def generate_post(callback):
-    await callback.answer("Generating…")
-    try:
-        topic = T.get(doc_id=int(callback.data.split(":")[1]))
-        if not topic:
-            raise ValueError("Topic not found.")
-        prompt = (
-            "Write a ready-to-publish Telegram channel post about: "
-            + topic["name"]
-            + ". Return only the post, using Telegram Markdown formatting "
-            "(*bold*, _italic_, inline code, and fenced code blocks). "
-            "Ensure the Markdown is valid for Telegram."
-        )
-        content = await request_llm(prompt, max_tokens=1024)
-        if not content:
-            raise ValueError("The model returned an empty response.")
-        post_id = P.insert({"topic": topic["name"], "content": content})
+    if not get("api_key") or not get("model"):
+        await message.answer("Сначала настройте провайдера, API-токен и модель в Settings.")
+        return
+    duplicate = find_duplicate_topic(topic)
+    post_id = P.insert({"topic": topic, "content": "", "status": "checking", "source_chat_id": message.chat.id, "source_message_id": message.message_id})
+    if duplicate:
         b = InlineKeyboardBuilder()
-        b.button(text="Publish", callback_data=f"pub:{post_id}")
-        b.button(text="Regenerate", callback_data=f"gen:{topic.doc_id}")
+        b.button(text="Да, продолжить", callback_data=f"dup:yes:{post_id}")
+        b.button(text="Нет, отменить", callback_data=f"dup:no:{post_id}")
         b.adjust(1)
-        rendered = f"*{escape_md(topic['name'])}*\n\n{content}"
-        try:
-            await callback.message.answer(rendered, reply_markup=b.as_markup())
-        except TelegramBadRequest:
-            logging.warning("Generated text contains invalid Telegram Markdown; retrying as plain text")
-            await callback.message.answer(
-                f"{topic['name']}\n\n{content}",
-                reply_markup=b.as_markup(),
-                parse_mode=None,
-            )
+        await message.answer(
+            "Похоже, похожая тема уже публиковалась.\n"
+            f"Предыдущая тема: {duplicate['topic']}\nСходство: {duplicate['score']:.0%}"
+            + (f"\nКанал: {duplicate['channel']}" if duplicate.get("channel") else "")
+            + "\nВсё равно сгенерировать пост?", reply_markup=b.as_markup(), parse_mode=None
+        )
+        return
+    status = await message.answer("Готовлю публикацию…")
+    try:
+        await generate_post_for_record(status, post_id)
     except Exception as error:
         logging.exception("Post generation failed")
-        await callback.message.answer("Generation failed: " + escape_md(str(error)[:1200]))
+        P.update({"status": "failed"}, doc_ids=[post_id])
+        await status.answer("Ошибка генерации: " + escape_md(str(error)[:1000]))
 
+@dp.callback_query(F.data.startswith("dup:"))
+async def duplicate_decision(callback):
+    _, decision, raw_id = callback.data.split(":")
+    post_id = int(raw_id)
+    post = P.get(doc_id=post_id)
+    if not post:
+        await callback.answer("Запрос не найден.", show_alert=True)
+        return
+    if decision == "no":
+        P.remove(doc_ids=[post_id])
+        await callback.message.edit_text("Запрос отменён. Отправьте новую тему.", parse_mode=None)
+        await callback.answer("Отменено.")
+        return
+    await callback.answer("Генерирую…")
+    try:
+        await callback.message.edit_text("Повтор подтверждён. Готовлю публикацию…", parse_mode=None)
+        await generate_post_for_record(callback.message, post_id)
+    except Exception as error:
+        logging.exception("Confirmed duplicate generation failed")
+        P.update({"status": "failed"}, doc_ids=[post_id])
+        await callback.message.answer("Ошибка генерации: " + escape_md(str(error)[:1000]))
+
+@dp.callback_query(F.data.startswith("regen:"))
+async def regenerate_post(callback):
+    post_id = int(callback.data.split(":")[1])
+    post = P.get(doc_id=post_id)
+    if not post or post.get("status") == "published":
+        await callback.answer("Этот черновик нельзя перегенерировать.", show_alert=True)
+        return
+    await callback.answer("Перегенерирую…")
+    try:
+        await generate_post_for_record(callback.message, post_id, edit=True)
+    except Exception as error:
+        logging.exception("Post regeneration failed")
+        await callback.message.answer("Ошибка повторной генерации: " + escape_md(str(error)[:1000]))
 
 @dp.callback_query(F.data.startswith("pub:"))
-async def publish_generated(callback, bot: Bot):
+async def choose_publish_channel(callback):
+    post_id = int(callback.data.split(":")[1])
+    post = P.get(doc_id=post_id)
+    if not post or post.get("status") == "published":
+        await callback.answer("Пост не найден или уже опубликован.", show_alert=True)
+        return
+    channels = C.all()
+    if not channels:
+        await callback.answer("Сначала добавьте каналы в настройках.", show_alert=True)
+        return
+    b = InlineKeyboardBuilder()
+    for channel in channels:
+        b.button(text=channel["name"][:60], callback_data=f"pubto:{post_id}:{channel.doc_id}")
+    b.button(text="Отмена", callback_data=f"pubcancel:{post_id}")
+    b.adjust(1)
+    await callback.message.answer("Выберите канал для публикации:", reply_markup=b.as_markup())
     await callback.answer()
+
+@dp.callback_query(F.data.startswith("pubcancel:"))
+async def cancel_publish(callback):
+    await callback.message.edit_text("Публикация отменена.", parse_mode=None)
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("pubto:"))
+async def publish_generated(callback, bot: Bot):
+    _, raw_post_id, raw_channel_id = callback.data.split(":")
+    post_id, channel_doc_id = int(raw_post_id), int(raw_channel_id)
+    post, channel = P.get(doc_id=post_id), C.get(doc_id=channel_doc_id)
+    if not post or not channel or post.get("status") == "published":
+        await callback.answer("Пост или канал не найден, либо пост уже опубликован.", show_alert=True)
+        return
     try:
-        post = P.get(doc_id=int(callback.data.split(":")[1]))
-        destination = get("channel_id")
-        if not post or not destination:
-            raise ValueError("Post not found or publishing channel is not configured.")
-        await bot.send_message(destination, post["content"])
-        await callback.message.answer("Published.")
+        try:
+            sent = await bot.send_message(channel["chat_id"], post["content"])
+        except TelegramBadRequest:
+            logging.warning("Generated post Markdown rejected by Telegram; retrying as plain text")
+            sent = await bot.send_message(channel["chat_id"], post["content"], parse_mode=None)
+        H.insert({"topic": post["topic"], "normalized_topic": normalize_topic(post["topic"]), "content": post["content"], "channel_id": channel["chat_id"], "channel_name": channel["name"], "published_message_id": sent.message_id, "published_at": sent.date.isoformat()})
+        P.update({"status": "published", "channel_id": channel["chat_id"], "channel_name": channel["name"]}, doc_ids=[post_id])
+        if post.get("draft_chat_id") and post.get("draft_message_id"):
+            try:
+                await bot.edit_message_reply_markup(chat_id=post["draft_chat_id"], message_id=post["draft_message_id"], reply_markup=None)
+            except TelegramBadRequest:
+                pass
+        await callback.message.edit_text(f"Опубликовано в канале «{channel['name']}».", parse_mode=None)
+        await callback.answer("Опубликовано.")
     except Exception as error:
         logging.exception("Publishing generated post failed")
-        await callback.message.answer("Publish failed: " + escape_md(str(error)[:900]))
-
-
-@dp.message(Command("publish"))
-async def publish_source(message, bot: Bot):
-    destination = get("channel_id")
-    if not destination:
-        await message.answer("Set destination with /set_channel first.")
-        return
-    if not message.reply_to_message:
-        await message.answer("Reply to the forwarded/source message with /publish.")
-        return
-    try:
-        await bot.copy_message(destination, message.chat.id, message.reply_to_message.message_id)
-        await message.answer("Published.")
-    except Exception as error:
-        logging.exception("Publishing source message failed")
-        await message.answer("Publish failed: " + escape_md(str(error)[:900]))
+        await callback.answer("Не удалось опубликовать. Проверьте логи.", show_alert=True)
+        await callback.message.answer("Ошибка публикации: " + escape_md(str(error)[:900]))
 
 
 async def main():
