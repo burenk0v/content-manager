@@ -178,11 +178,11 @@ def setting_page(key):
     }
     b = InlineKeyboardBuilder()
     if key == "model":
-        b.button(text="Load model list", callback_data="models:load")
-        b.button(text="Enter model manually", callback_data="model:manual")
+        b.button(text="📋 Load Model List", callback_data="models:load")
+        b.button(text="✍️ Enter Model Manually", callback_data="model:manual")
     else:
         b.button(text="✏️ Edit", callback_data=f"cfg:{key}:edit")
-    b.button(text="Back to Settings", callback_data="nav:settings")
+    b.button(text="⚙️ Back to Settings", callback_data="nav:settings")
     b.adjust(1)
     return (
         "*" + labels[key] + "*\nCurrent value: " + escape_md(values[key]),
@@ -222,7 +222,7 @@ async def begin_input(callback, state, state_value, prompt):
 async def save_setting(message, state, key, label, bot):
     value = (message.text or "").strip()
     if not value:
-        await message.answer("Empty value. Please try again or send /cancel.")
+        await message.answer("⚠️ The value cannot be empty. Please try again or send /cancel.")
         return
     setv(key, value)
     if key == "api_key":
@@ -354,7 +354,7 @@ async def configure_setting(callback, state: FSMContext):
         next_state, prompt = prompts[key]
         await begin_input(callback, state, next_state, prompt)
         return
-    await callback.answer("Unknown setting.", show_alert=True)
+    await callback.answer("⚠️ Unknown setting.", show_alert=True)
 
 
 def prompt_file(prompt_id):
@@ -378,7 +378,7 @@ def prompt_library_kb():
             callback_data=f"prompts:item:{preset['id']}",
         )
     keyboard.button(text="➕ Create Prompt", callback_data="prompts:create")
-    keyboard.button(text="Back to Settings", callback_data="nav:settings")
+    keyboard.button(text="⚙️ Back to Settings", callback_data="nav:settings")
     keyboard.adjust(1)
     return keyboard.as_markup()
 
@@ -412,7 +412,7 @@ async def show_prompt_item(callback):
     prompt_id = callback.data.rsplit(":", 1)[1]
     preset = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
     if not preset:
-        await callback.answer("Prompt not found.", show_alert=True)
+        await callback.answer("❌ Prompt not found.", show_alert=True)
         return
     await callback.message.edit_text(
         f"{preset['title']}\n\nPrompt ID: {prompt_id}",
@@ -429,10 +429,10 @@ def prompt_view_page(prompt_id, page):
     page = max(0, min(page, len(chunks) - 1))
     keyboard = InlineKeyboardBuilder()
     if page:
-        keyboard.button(text="← Previous", callback_data=f"prompts:view:{prompt_id}:{page - 1}")
+        keyboard.button(text="⬅️ Previous", callback_data=f"prompts:view:{prompt_id}:{page - 1}")
     if page < len(chunks) - 1:
-        keyboard.button(text="Next →", callback_data=f"prompts:view:{prompt_id}:{page + 1}")
-    keyboard.button(text="Back", callback_data=f"prompts:item:{prompt_id}")
+        keyboard.button(text="Next ➡️", callback_data=f"prompts:view:{prompt_id}:{page + 1}")
+    keyboard.button(text="⬅️ Back", callback_data=f"prompts:item:{prompt_id}")
     keyboard.adjust(2, 1)
     content = f"{preset['title']}\n\n{chunks[page]}"
     if len(chunks) > 1:
@@ -446,11 +446,11 @@ async def view_prompt(callback):
         _, _, prompt_id, raw_page = callback.data.split(":", 3)
         page = int(raw_page)
     except ValueError:
-        await callback.answer("Invalid prompt.", show_alert=True)
+        await callback.answer("⚠️ Invalid prompt.", show_alert=True)
         return
     content, keyboard = prompt_view_page(prompt_id, page)
     if content is None:
-        await callback.answer("Prompt not found.", show_alert=True)
+        await callback.answer("❌ Prompt not found.", show_alert=True)
         return
     await callback.message.edit_text(content, parse_mode=None, reply_markup=keyboard)
     await callback.answer()
@@ -461,7 +461,7 @@ async def edit_prompt(callback, state: FSMContext):
     prompt_id = callback.data.rsplit(":", 1)[1]
     preset = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
     if not preset:
-        await callback.answer("Prompt not found.", show_alert=True)
+        await callback.answer("❌ Prompt not found.", show_alert=True)
         return
     await state.set_state(Form.prompt_name)
     await state.update_data(
@@ -474,7 +474,7 @@ async def edit_prompt(callback, state: FSMContext):
     keyboard = InlineKeyboardBuilder()
     keyboard.button(text="❌ Cancel", callback_data="prompts:list")
     await callback.message.edit_text(
-        f"Send the prompt name (or the same name to keep it), then the updated text for *{escape_md(preset['title'])}*.",
+        f"✏️ Send the prompt name (or the same name to keep it), then the updated text for *{escape_md(preset['title'])}*.",
         reply_markup=keyboard.as_markup(),
     )
     await callback.answer()
@@ -490,7 +490,7 @@ async def create_prompt(callback, state: FSMContext):
     keyboard = InlineKeyboardBuilder()
     keyboard.button(text="❌ Cancel", callback_data="prompts:list")
     await callback.message.edit_text(
-        "Send a name for the new prompt. This name will be shown when choosing a prompt for a topic.",
+        "➕ Send a name for the new prompt. It will appear in the prompt selector for each topic.",
         reply_markup=keyboard.as_markup(),
     )
     await callback.answer()
@@ -508,7 +508,7 @@ async def prompt_name_received(message, state: FSMContext, bot: Bot):
     keyboard.button(text="❌ Cancel", callback_data="prompts:list")
     await edit_menu(
         bot, state,
-        f"Send the System Message text for *{escape_md(title)}*.",
+        f"📝 Send the System Message text for *{escape_md(title)}*.",
         keyboard.as_markup(),
     )
 
@@ -544,7 +544,7 @@ async def prompt_content_received(message, state: FSMContext, bot: Bot):
         return
     updated = await edit_menu(
         bot, state,
-        f"Prompt *{escape_md(title)}* saved.",
+        f"✅ Prompt *{escape_md(title)}* saved.",
         prompt_item_kb(prompt_id),
     )
     await state.clear()
@@ -557,10 +557,10 @@ async def confirm_delete_prompt(callback):
     prompt_id = callback.data.rsplit(":", 1)[1]
     preset = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
     if not preset:
-        await callback.answer("Prompt not found.", show_alert=True)
+        await callback.answer("❌ Prompt not found.", show_alert=True)
         return
     keyboard = InlineKeyboardBuilder()
-    keyboard.button(text="Yes, delete", callback_data=f"prompts:delete-confirm:{prompt_id}")
+    keyboard.button(text="🗑️ Yes, Delete", callback_data=f"prompts:delete-confirm:{prompt_id}")
     keyboard.button(text="❌ Cancel", callback_data=f"prompts:item:{prompt_id}")
     keyboard.adjust(1)
     await callback.message.edit_text(
@@ -575,24 +575,24 @@ async def delete_prompt(callback):
     prompt_id = callback.data.rsplit(":", 1)[1]
     path = prompt_file(prompt_id)
     if path is None or not path.is_file():
-        await callback.answer("Prompt not found.", show_alert=True)
+        await callback.answer("❌ Prompt not found.", show_alert=True)
         return
     try:
         path.unlink()
     except OSError:
         logging.exception("Could not delete prompt %s", prompt_id)
-        await callback.answer("Could not delete prompt.", show_alert=True)
+        await callback.answer("❌ Could not delete prompt.", show_alert=True)
         return
     await callback.message.edit_text(
         "🗑️ Prompt deleted.", reply_markup=prompt_library_kb(), parse_mode=None
     )
-    await callback.answer("Deleted.")
+    await callback.answer("🗑️ Deleted.")
 
 
 @dp.message(Command("set_base_url"))
 async def base_command(message, state: FSMContext):
     await state.set_state(Form.base)
-    await message.answer("Send the API Base URL. Send /cancel to abort.")
+    await message.answer("🌐 Send the API Base URL. Send /cancel to cancel.")
 
 
 @dp.message(Form.base)
@@ -603,7 +603,7 @@ async def base_save(message, state: FSMContext, bot: Bot):
 @dp.message(Command("set_api_key"))
 async def key_command(message, state: FSMContext):
     await state.set_state(Form.key)
-    await message.answer("Send API token. Send /cancel to abort.")
+    await message.answer("🔑 Send the API token. Send /cancel to cancel.")
 
 
 @dp.message(Form.key)
@@ -620,7 +620,7 @@ async def model_command(message, state: FSMContext):
         await message.answer("✅ Model saved.", reply_markup=settings_kb())
     else:
         await state.set_state(Form.model)
-        await message.answer("Send model name or use /set_model MODEL_ID. Send /cancel to abort.")
+        await message.answer("🤖 Send the model name or use /set_model MODEL_ID. Send /cancel to cancel.")
 
 
 @dp.message(Form.model)
@@ -635,7 +635,7 @@ async def request_llm(user_prompt, max_tokens=1024, system_message=None):
     if system_message is None:
         system_message = ""
     if not api_key or not model_id:
-        raise ValueError("Configure the API token and model in Settings first.")
+        raise ValueError("⚙️ Configure the API token and model in Settings first.")
 
     if provider == "anthropic":
         async with AsyncAnthropic(
@@ -679,11 +679,11 @@ async def show_models(callback):
     global MODEL_CACHE
     if not get("api_key"):
         await callback.message.edit_text(
-            "Configure the API token first.", reply_markup=settings_kb()
+            "⚙️ Configure the API token first.", reply_markup=settings_kb()
         )
         await callback.answer()
         return
-    await callback.answer("Loading models…")
+    await callback.answer("⏳ Loading models…")
     try:
         if get("provider", "openai") == "anthropic":
             async with AsyncAnthropic(
@@ -699,13 +699,13 @@ async def show_models(callback):
                 page = await client.models.list()
         MODEL_CACHE = sorted({item.id for item in page.data[:100]})
         if not MODEL_CACHE:
-            raise ValueError("The provider returned an empty model list.")
+            raise ValueError("⚠️ The provider returned an empty model list.")
         b = InlineKeyboardBuilder()
         for index, model_id in enumerate(MODEL_CACHE):
             b.button(text=model_id[:60], callback_data=f"model:set:{index}")
-        b.button(text="Refresh model list", callback_data="models:refresh")
-        b.button(text="Enter model manually", callback_data="model:manual")
-        b.button(text="Back to Model settings", callback_data="cfg:model")
+        b.button(text="🔄 Refresh Model List", callback_data="models:refresh")
+        b.button(text="✍️ Enter Model Manually", callback_data="model:manual")
+        b.button(text="⬅️ Back to Model Settings", callback_data="cfg:model")
         b.adjust(1)
         await callback.message.edit_text(
             "Select a model. Current model: " + escape_md(get("model") or "not set"),
@@ -714,9 +714,9 @@ async def show_models(callback):
     except Exception as error:
         logging.warning("Model discovery failed: %s", type(error).__name__, exc_info=True)
         b = InlineKeyboardBuilder()
-        b.button(text="Enter model manually", callback_data="model:manual")
-        b.button(text="Retry model list", callback_data="models:refresh")
-        b.button(text="Back to Model settings", callback_data="cfg:model")
+        b.button(text="✍️ Enter Model Manually", callback_data="model:manual")
+        b.button(text="🔁 Retry Model List", callback_data="models:refresh")
+        b.button(text="⬅️ Back to Model Settings", callback_data="cfg:model")
         b.adjust(1)
         await callback.message.edit_text(
             "⚠️ Could not load models automatically. Enter the model ID manually or try again.\n\n"
@@ -740,7 +740,7 @@ async def select_model(callback):
     try:
         selected = MODEL_CACHE[int(callback.data.rsplit(":", 1)[1])]
     except (ValueError, IndexError):
-        await callback.answer("Model list expired. Refresh it.", show_alert=True)
+        await callback.answer("⚠️ Model list expired. Please refresh it.", show_alert=True)
         return
     setv("model", selected)
     text, markup = setting_page("model")
@@ -927,12 +927,12 @@ async def test_llm(callback):
     await callback.answer("🧪 Testing AI provider connection…")
     try:
         answer = await request_llm("Reply with OK.", max_tokens=1024)
-        result = "LLM connection successful." + (
+        result = "✅ AI provider connection successful." + (
             "\nResponse: " + escape_md(answer) if answer else "\nThe model returned an empty response."
         )
     except Exception as error:
         logging.exception("LLM connection test failed")
-        result = "LLM connection failed: " + escape_md(str(error)[:900])
+        result = "❌ AI provider connection failed: " + escape_md(str(error)[:900])
     await callback.message.edit_text(await settings_text(result), reply_markup=settings_kb())
 
 
@@ -1004,7 +1004,7 @@ def drafts_page(page=0):
     if not entries:
         text = "📭 No drafts yet."
     else:
-        text = f"📝 Drafts · {len(entries)}\n\nChoose a topic:"
+        text = f"📝 Drafts · {len(entries)}\n\n📌 Choose a topic:"
 
     keyboard = InlineKeyboardBuilder()
     for item in current:
@@ -1212,7 +1212,7 @@ async def generate_post_for_record(message, post_id, edit=False):
         prompt, max_tokens=1024, system_message=post.get("system_message", get("system_message"))
     )
     if not content:
-        raise ValueError("The model returned an empty response.")
+        raise ValueError("⚠️ The model returned an empty response.")
     P.update({"content": content, "status": "draft"}, doc_ids=[post_id])
     await deliver_generated_post(message, post_id, content, post["topic"], edit=edit)
 
