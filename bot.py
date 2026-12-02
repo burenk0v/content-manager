@@ -24,12 +24,36 @@ logging.basicConfig(level=logging.INFO)
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 DATA = Path(os.getenv("DATA_DIR", "/var/lib/content-manager"))
 DATA.mkdir(parents=True, exist_ok=True)
+PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 DB = TinyDB(DATA / "db.json", ensure_ascii=False)
 S, T, P, C, H, Q = (DB.table("settings"), DB.table("topics"), DB.table("posts"), DB.table("channels"), DB.table("published_topics"), Query())
 
+def load_prompt_presets():
+    presets = []
+    if not PROMPTS_DIR.is_dir():
+        return presets
+    for path in sorted(PROMPTS_DIR.glob("*.md")):
+        try:
+            raw = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            logging.exception("Could not read prompt preset %s", path)
+            continue
+        if not raw:
+            continue
+        lines = raw.splitlines()
+        title = path.stem.replace("-", " ").replace("_", " ").title()
+        if lines and lines[0].startswith("<!-- title:") and lines[0].endswith("-->"):
+            title = lines.pop(0)[len("<!-- title:"):-len("-->")].strip() or title
+            raw = "\n".join(lines).strip()
+        if raw:
+            presets.append({"id": path.stem, "title": title, "content": raw})
+    return presets
+
+
+PROMPT_PRESETS = load_prompt_presets()
 DEFAULT_SYSTEM_MESSAGE = (
-    "You are a professional content writer. Create engaging, accurate posts "
-    "for a Telegram channel."
+    PROMPT_PRESETS[0]["content"] if PROMPT_PRESETS
+    else "You are a professional content writer. Create engaging, accurate posts for a Telegram channel."
 )
 
 
@@ -104,6 +128,9 @@ def system_label():
     value = get("system_message")
     if not value:
         return "empty — no system instruction"
+    for preset in load_prompt_presets():
+        if value == preset["content"]:
+            return "preset: " + preset["title"]
     return "built-in default" if value == DEFAULT_SYSTEM_MESSAGE else "custom"
 
 
@@ -158,6 +185,7 @@ def setting_page(key):
         b.button(text="Enter model manually", callback_data="model:manual")
     elif key == "system":
         b.button(text="View System Message", callback_data="system:view")
+        b.button(text="Load prompt preset", callback_data="system:presets")
         b.button(text="Edit System Message", callback_data="cfg:system:edit")
         b.button(text="Clear System Message", callback_data="system:clear")
         b.button(text="Restore built-in default", callback_data="system:default")
@@ -333,6 +361,44 @@ async def view_system(callback):
     text, markup = system_view_page(page)
     await callback.message.edit_text(text, parse_mode=None, reply_markup=markup)
     await callback.answer()
+
+
+@dp.callback_query(F.data == "system:presets")
+async def show_system_presets(callback):
+    presets = load_prompt_presets()
+    if not presets:
+        await callback.message.edit_text(
+            "No prompt presets found in the prompts directory.",
+            reply_markup=setting_page("system")[1],
+            parse_mode=None,
+        )
+        await callback.answer()
+        return
+    b = InlineKeyboardBuilder()
+    for index, preset in enumerate(presets):
+        b.button(text=preset["title"][:60], callback_data=f"prompt:load:{index}")
+    b.button(text="Back to System Message settings", callback_data="cfg:system")
+    b.adjust(1)
+    await callback.message.edit_text("Choose a prompt preset to load:", reply_markup=b.as_markup())
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("prompt:load:"))
+async def load_system_preset(callback):
+    try:
+        index = int(callback.data.rsplit(":", 1)[1])
+        presets = load_prompt_presets()
+        preset = presets[index]
+    except (ValueError, IndexError):
+        await callback.answer("Prompt preset not found.", show_alert=True)
+        return
+    setv("system_message", preset["content"])
+    text, markup = setting_page("system")
+    await callback.message.edit_text(
+        text + "\\n\\nPreset loaded: " + escape_md(preset["title"]),
+        reply_markup=markup,
+    )
+    await callback.answer("Prompt preset loaded.")
 
 
 @dp.callback_query(F.data == "system:clear")
