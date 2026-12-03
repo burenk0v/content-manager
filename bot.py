@@ -1396,7 +1396,9 @@ async def generate_auto_callback(callback, state: FSMContext):
     post_id = P.insert(
         {"topic": "", "content": "", "status": "selecting_prompt", "automatic_topic": True}
     )
-    sent = await callback.message.edit_text(
+    # Keep the persistent main-menu message intact. The generation flow creates
+    # its own temporary message, which is removed after publishing or cancellation.
+    sent = await callback.message.answer(
         "✨ Automatic generation\n\n📄 Choose a System Message:",
         reply_markup=prompt_selection_kb(post_id),
         parse_mode=None,
