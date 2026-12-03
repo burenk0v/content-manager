@@ -1325,11 +1325,17 @@ async def generate_post_for_record(message, post_id, edit=False):
     attempts = list(post.get("attempts", []))
     if post.get("content") and (not attempts or attempts[-1] != post["content"]):
         attempts.append(post["content"])
+    target_platform = "LinkedIn" if post.get("prompt_id") == "linkedin" else "Telegram"
+    format_instruction = (
+        "Use plain text suitable for LinkedIn. Do not use Markdown formatting."
+        if target_platform == "LinkedIn"
+        else "Use valid Telegram Markdown."
+    )
     prompt = (
-        "Create exactly one ready-to-publish Telegram channel post about this topic: "
+        "Create exactly one ready-to-publish " + target_platform + " post about this topic: "
         + post["topic"]
         + ". Follow all System Message requirements. Return only the single post, "
-        "without alternatives, explanations, or introductory text. Use valid Telegram Markdown."
+        "without alternatives, explanations, or introductory text. " + format_instruction
     )
     if attempts:
         previous = "\n\n".join(
@@ -1361,7 +1367,7 @@ async def generate_automatic_post(message, post_id, edit=True):
     duplicate = None
     for attempt in range(5):
         prompt = (
-            "Choose exactly one original, specific, useful topic for a Telegram post. "
+            "Choose exactly one original, specific, useful topic for the target publication. "
             "Use the following channel profile and editorial requirements to guide the choice. "
             "Return only the topic title, in one line. Do not write the post, explanations, "
             "hashtags, or alternatives.\n\nCHANNEL PROFILE AND EDITORIAL REQUIREMENTS:\n"
