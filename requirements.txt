@@ -2,3 +2,4 @@ aiogram>=3.13,<4
 openai>=1.50,<3
 tinydb>=4.8,<5
 anthropic>=0.122,<1
+aiohttp>=3.10,<4
