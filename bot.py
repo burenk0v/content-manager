@@ -37,6 +37,17 @@ if BUNDLED_PROMPTS_DIR.is_dir():
                 shutil.copy2(bundled_prompt, target_prompt)
             except OSError:
                 logging.exception("Could not install bundled prompt %s", bundled_prompt)
+        elif bundled_prompt.stem == "snakeandgopher":
+            try:
+                existing_prompt = target_prompt.read_text(encoding="utf-8")
+                fingerprint = 14695981039346656037
+                for character in existing_prompt:
+                    fingerprint = ((fingerprint ^ ord(character)) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+                if fingerprint == 0xC061C169B1D0AD31:
+                    shutil.copy2(bundled_prompt, target_prompt)
+                    logging.info("Updated the untouched bundled Snake & Gopher prompt")
+            except OSError:
+                logging.exception("Could not check the installed Snake & Gopher prompt")
 DB = TinyDB(DATA / "db.json", ensure_ascii=False)
 S, T, P, C, H, Q = (DB.table("settings"), DB.table("topics"), DB.table("posts"), DB.table("channels"), DB.table("published_topics"), Query())
 
@@ -61,6 +72,100 @@ def load_prompt_presets():
             presets.append({"id": path.stem, "title": title, "content": raw})
     return presets
 
+
+
+def markdown_to_telegram_html(markdown):
+    """Convert generated Markdown to the HTML subset supported by Telegram."""
+    import html
+
+    def inline(value):
+        value = html.escape(value, quote=False)
+        protected = []
+
+        def hold(rendered):
+            token = f"\x00HTML{len(protected)}\x00"
+            protected.append(rendered)
+            return token
+
+        link_pattern = r"\[([^\]]+)\]\((https?://[^\s)]+)\)"
+        value = re.sub(link_pattern, lambda m: hold(
+            f'<a href="{m.group(2)}">{m.group(1)}</a>'
+        ), value)
+        code_pattern = chr(96) + r"([^" + chr(96) + r"]+)" + chr(96)
+        value = re.sub(code_pattern, lambda m: hold(
+            f"<code>{m.group(1)}</code>"
+        ), value)
+        value = re.sub(r"\*\*(.+?)\*\*|__(.+?)__",
+                       lambda m: hold(f"<b>{m.group(1) or m.group(2)}</b>"), value)
+        value = re.sub(r"~~(.+?)~~",
+                       lambda m: hold(f"<s>{m.group(1)}</s>"), value)
+        value = re.sub(
+            r"(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)|(?<!_)_(?!\s)(.+?)(?<!\s)_(?!_)",
+            lambda m: hold(f"<i>{m.group(1) or m.group(2)}</i>"), value
+        )
+        for index, rendered in enumerate(protected):
+            value = value.replace(f"\x00HTML{index}\x00", rendered)
+        return value
+
+    lines = markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    output, paragraph, code, quote = [], [], [], []
+    in_code = False
+
+    def flush_paragraph():
+        if paragraph:
+            output.append(inline("\n".join(paragraph)))
+            paragraph.clear()
+
+    def flush_quote():
+        if quote:
+            output.append("<blockquote>" + inline("\n".join(quote)) + "</blockquote>")
+            quote.clear()
+
+    for line in lines:
+        if line.strip().startswith(chr(96) * 3):
+            flush_paragraph()
+            flush_quote()
+            if in_code:
+                output.append("<pre><code>" + html.escape("\n".join(code)) + "</code></pre>")
+                code.clear()
+                in_code = False
+            else:
+                in_code = True
+            continue
+        if in_code:
+            code.append(line)
+            continue
+        if not line.strip():
+            flush_paragraph()
+            flush_quote()
+            continue
+        if line.lstrip().startswith(">"):
+            flush_paragraph()
+            quote.append(re.sub(r"^\s*>\s?", "", line))
+            continue
+        flush_quote()
+        heading = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", line)
+        if heading:
+            flush_paragraph()
+            output.append("<b>" + inline(heading.group(1)) + "</b>")
+            continue
+        bullet = re.match(r"^\s*[-*+]\s+(.+)$", line)
+        if bullet:
+            flush_paragraph()
+            output.append("• " + inline(bullet.group(1)))
+            continue
+        numbered = re.match(r"^\s*(\d+)[.)]\s+(.+)$", line)
+        if numbered:
+            flush_paragraph()
+            output.append(numbered.group(1) + ". " + inline(numbered.group(2)))
+            continue
+        paragraph.append(line)
+
+    flush_paragraph()
+    flush_quote()
+    if in_code:
+        output.append("<pre><code>" + html.escape("\n".join(code)) + "</code></pre>")
+    return "\n\n".join(output)
 
 def escape_md(value):
     return "".join("\\" + ch if ch in "_*[" + chr(96) + "\\" else ch for ch in str(value))
@@ -1174,13 +1279,16 @@ async def deliver_generated_post(message, post_id, content, topic, edit=False):
     b.button(text="🔄 Regenerate", callback_data=f"regen:{post_id}")
     b.button(text="❌ Cancel", callback_data=f"draft:cancel:{post_id}")
     b.adjust(2, 1)
-    rendered = f"*{escape_md(topic)}*\n\n{content}"
-    try:
-        sent = await message.edit_text(rendered, reply_markup=b.as_markup()) if edit else await message.answer(rendered, reply_markup=b.as_markup())
-    except TelegramBadRequest:
-        logging.warning("Generated text contains invalid Telegram Markdown; retrying as plain text")
-        plain = f"{topic}\n\n{content}"
-        sent = await message.edit_text(plain, reply_markup=b.as_markup(), parse_mode=None) if edit else await message.answer(plain, reply_markup=b.as_markup(), parse_mode=None)
+    rendered = markdown_to_telegram_html(content)
+    sent = (
+        await message.edit_text(
+            rendered, reply_markup=b.as_markup(), parse_mode=ParseMode.HTML
+        )
+        if edit
+        else await message.answer(
+            rendered, reply_markup=b.as_markup(), parse_mode=ParseMode.HTML
+        )
+    )
     P.update({"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id}, doc_ids=[post_id])
 
 async def generate_post_for_record(message, post_id, edit=False):
@@ -1585,11 +1693,11 @@ async def publish_generated(callback, bot: Bot):
         await callback.answer("⚠️ Post or channel not found, or the post has already been published.", show_alert=True)
         return
     try:
-        try:
-            sent = await bot.send_message(channel["chat_id"], post["content"])
-        except TelegramBadRequest:
-            logging.warning("Generated post Markdown rejected by Telegram; retrying as plain text")
-            sent = await bot.send_message(channel["chat_id"], post["content"], parse_mode=None)
+        sent = await bot.send_message(
+            channel["chat_id"],
+            markdown_to_telegram_html(post["content"]),
+            parse_mode=ParseMode.HTML,
+        )
         H.insert({"topic": post["topic"], "normalized_topic": normalize_topic(post["topic"]), "content": post["content"], "channel_id": channel["chat_id"], "channel_name": channel["name"], "published_message_id": sent.message_id, "published_at": sent.date.isoformat()})
         # The publication is now safely stored in history; remove the transient draft.
         P.remove(doc_ids=[post_id])
