@@ -37,6 +37,17 @@ if BUNDLED_PROMPTS_DIR.is_dir():
                 shutil.copy2(bundled_prompt, target_prompt)
             except OSError:
                 logging.exception("Could not install bundled prompt %s", bundled_prompt)
+        elif bundled_prompt.stem == "snakeandgopher":
+            try:
+                existing_prompt = target_prompt.read_text(encoding="utf-8")
+                fingerprint = 14695981039346656037
+                for character in existing_prompt:
+                    fingerprint = ((fingerprint ^ ord(character)) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+                if fingerprint == 0xC061C169B1D0AD31:
+                    shutil.copy2(bundled_prompt, target_prompt)
+                    logging.info("Updated the untouched bundled Snake & Gopher prompt")
+            except OSError:
+                logging.exception("Could not check the installed Snake & Gopher prompt")
 DB = TinyDB(DATA / "db.json", ensure_ascii=False)
 S, T, P, C, H, Q = (DB.table("settings"), DB.table("topics"), DB.table("posts"), DB.table("channels"), DB.table("published_topics"), Query())
 
