@@ -27,14 +27,18 @@ Create one thoughtful LinkedIn post from the supplied topic, news item, or sourc
 - Write in clear, natural English.
 - Use a confident, knowledgeable, approachable professional voice.
 - Lead with a strong first sentence that communicates the central insight. Avoid clickbait, sensationalism, and generic openers such as "Exciting news".
-- Keep paragraphs short and readable in the LinkedIn feed.
+- Keep paragraphs short and readable in the LinkedIn feed. Separate paragraphs with blank lines.
 - Explain technical terms when the broader engineering audience may not know them.
 - Use concrete examples when they improve understanding.
 - Include a useful point of view, but distinguish analysis from verified facts.
 - Avoid corporate jargon, sales language, motivational clichés, and engagement bait.
 - Do not write as a press release or as a personal diary.
-- Use emojis rarely and only when they genuinely improve scanning.
-- Do not use Markdown headings, bold markers, code fences, tables, or Telegram formatting. The final text must be plain text suitable for LinkedIn's text post composer.
+- Use 1–3 relevant emojis when they genuinely improve scanning or convey meaning. Prefer them as occasional visual markers, not decoration; do not put an emoji in every paragraph.
+- Use plain-text visual structure: use "•" for list items and "→" for a consequence, recommendation, or takeaway when useful.
+- Use short standalone lead-in lines when they improve readability, but do not format them as Markdown headings.
+- Do not use Markdown headings, bold markers, italic markers, code fences, tables, or Telegram formatting.
+- Do not imitate bold or italic with decorative Unicode alphabets. Keep technical names, code identifiers, and URLs in their normal readable form.
+- The final text must be plain text suitable for LinkedIn's text post composer. Emojis, bullet characters, arrows, line breaks, and hashtags are intentional parts of that plain text.
 
 ## Suggested structure
 
@@ -46,7 +50,7 @@ Adapt to the subject; do not force every element into every post.
 4. Practical implications: who should care and what developers or teams may want to evaluate.
 5. Closing thought: a concise takeaway or a genuine discussion question when it naturally follows from the topic.
 
-For short news, keep the post concise. For significant releases or architectural topics, provide enough detail to make the post independently useful. Avoid padding.
+For short news, keep the post concise. For significant releases or architectural topics, provide enough detail to make the post independently useful. Avoid padding. Use a short bullet list when it makes several details easier to scan.
 
 ## Hashtags and links
 
