@@ -1,49 +1,165 @@
 # Content Manager — Telegram Edition
 
-Standalone Python Telegram bot. No web UI, HTTP API, Docker, PostgreSQL, or external database.
+A standalone Python Telegram bot for drafting and publishing AI-assisted channel posts. It runs as a `systemd` service and stores its data locally with TinyDB.
 
-## Capabilities
-- Publish a forwarded/source Telegram message by replying to it with `/publish`.
-- Manage generation topics in Telegram.
-- Generate channel posts using an OpenAI-compatible API or Anthropic.
-- Automatically select a topic from the chosen channel prompt, reject topics that duplicate or closely resemble any published topic, and generate the post in one flow from the **Generate** button or `/generate`.
-- Configure Base URL, API token, and model in Telegram chat.
-- Manage named System Message prompts in Settings: view, edit (including the name), create, or delete them. Choose a prompt for each generation before generation; the selected prompt is saved with the draft and reused for regeneration. Use **Generate** or `/generate` to automatically choose a unique topic and write a post. Automatic topic selection checks the full published-topic history and retries up to five times without sending the full history to the model.
-- Bundled prompts are loaded from the repository's `prompts/` directory into `/var/lib/content-manager/prompts`. Runtime prompt files are preserved across application updates.
-- Browse the history of published topics from the main menu.
-- Browse saved drafts from the main menu, reopen them with publishing/regeneration/cancel controls, and retry failed generations.
-- Automatically remove the draft, channel picker, and original topic message after successful publication.
-- Restart the systemd service from the Telegram Settings menu.
-- Access restrictions are managed in BotFather using **Restrict bot usage** and **Allowed users**. The bot itself accepts commands and callbacks only in private chats.
-- TinyDB JSON persistence.
+There is no web UI, HTTP API, Docker, PostgreSQL, or external database.
 
-## Install
-On Debian/Ubuntu with systemd:
+## Features
+
+- Generate a post from a manually supplied topic or use **✨ Generate** to select a topic automatically.
+- Choose a named **System Message** prompt for every generation. The selected prompt text is saved with the draft, so later regeneration uses the same prompt even if the prompt library changes.
+- Automatically compare generated topics with the full published-topic history across all configured channels. Near-duplicates (similarity score of 90% or higher) are rejected; automatic topic selection retries up to five times.
+- For manually supplied topics, show a duplicate warning and let you decide whether to continue.
+- Review generated drafts and **Publish**, **Regenerate**, or **Cancel** them.
+- Select the destination channel at publishing time.
+- Browse saved drafts and published-topic history from the main menu.
+- Manage the prompt library in **Settings → System Messages**: view, edit, create, and delete prompts.
+- Configure an OpenAI-compatible provider or Anthropic, including the API Base URL, token, and model. Load available models or enter a model ID manually.
+- Manage multiple publishing channels in **Settings → Publishing Channels**.
+- Test the AI provider connection and request a service restart from Telegram.
+- Restrict access through BotFather. The bot processes updates only in private chats.
+
+## Requirements
+
+- Debian or Ubuntu with `systemd`.
+- A Telegram bot token from [@BotFather](https://t.me/BotFather).
+- An API token and model for an OpenAI-compatible provider or Anthropic.
+- Administrator access to each destination Telegram channel, with permission to post messages.
+
+The installer installs Python 3, `python3-venv`, `rsync`, and `sudo` through APT.
+
+## Installation
+
+Clone the repository and run the installer from the checkout:
+
 ```bash
+git clone https://github.com/burenk0v/content-manager.git
+cd content-manager
 sudo bash scripts/deploy.sh install
 ```
-The installer asks only for `BOT_TOKEN`. Configure allowed users in BotFather before using the bot. The LLM connection is configured in the bot itself.
 
-## Commands
-`/start`, `/settings`, `/set_base_url`, `/set_api_key`, `/set_model`, `/set_channel`, `/topic_add`, `/topics`, `/topic_delete ID`, `/generate`, `/publish`, `/cancel`.
+On first installation, the script securely prompts for the Telegram bot token, creates the service account and virtual environment, installs Python dependencies, configures the systemd service, and starts the bot.
 
-Setting commands ask for the value in the next message. In **Settings → System Messages**, manage the prompt library: view, edit the name and text, create, and delete prompts. Prompt files use Markdown; an optional first line `<!-- title: Display name -->` sets the menu label. The repository's `prompts/*.md` files are bundled defaults; user-managed copies live in `/var/lib/content-manager/prompts` and are preserved across updates. To publish a message, reply to it with `/publish`. The bot must be an administrator in the destination channel.
+Before using the bot, configure **Restrict bot usage → Allowed users** in BotFather. The bot itself accepts messages and callbacks only in private chats.
+
+Configure the AI provider and publishing channels in the bot's **Settings** menu after starting it.
+
+## Using the bot
+
+Send `/start` (or `/help`) to open the main menu.
+
+### Generate a post
+
+There are two ways to start:
+
+- **✨ Generate** or `/generate`: choose a System Message prompt. The bot asks the model for a topic that fits that prompt, checks it against published topics, and generates the post once a unique topic is found.
+- Send any topic as a regular text message: choose a System Message prompt, then the bot checks for a similar published topic before generating the post.
+
+Review the draft and choose **📢 Publish**, **🔄 Regenerate**, or **❌ Cancel**. Publishing asks you to select one of the configured channels. A successful publication is added to the published-topic history and the temporary draft flow is cleaned up.
+
+The **📝 Drafts** menu lets you reopen saved drafts, including failed or unfinished generations. The **📚 Published Topics** menu shows publication history.
+
+### Configure publishing channels
+
+Open **Settings → Publishing Channels → Add Channel** and provide either:
+
+- The `@username` of a public channel.
+- The numeric `chat_id` of a channel (also required for private channels).
+
+The bot resolves the channel and verifies that it is an administrator with permission to post messages. Add the bot to the channel as an administrator before registering it.
+
+### Manage System Messages
+
+Open **Settings → System Messages** to view, edit, create, or delete prompts. Prompts are Markdown files. An optional first line in a prompt file can define its display name:
+
+```markdown
+<!-- title: Display name -->
+```
+
+Bundled defaults are stored in the repository's `prompts/*.md` directory. On installation or update, missing bundled prompts are copied to `/var/lib/content-manager/prompts`; existing runtime prompt files are not overwritten.
+
+### Bot commands
+
+| Command | Description |
+| --- | --- |
+| `/start`, `/help` | Show the main menu and usage hint |
+| `/settings` | Open the settings keyboard |
+| `/generate` | Start automatic topic selection and post generation |
+| `/set_base_url` | Set the API Base URL |
+| `/set_api_key` | Set the API token |
+| `/set_model` | Set the model; optionally pass its ID, e.g. `/set_model MODEL_ID` |
+| `/cancel` | Cancel the current text-input operation |
+
+You can also set the Base URL, API token, and model through **Settings**. The model selector can load a list of available models or accept a model ID entered manually.
+
+To submit a topic manually, send it as an ordinary text message; there is no separate topic command.
 
 ## Operations
+
+Run deployment commands from the repository checkout.
+
 ```bash
+# Check service status
 sudo systemctl status content-manager
-sudo systemctl restart content-manager
+
+# Follow service logs
 sudo journalctl -u content-manager -f
+
+# Update application code and restart the service
 sudo bash scripts/deploy.sh update
-# Recreate the virtual environment and/or install updated dependencies:
+
+# Recreate/update the virtual environment and install dependencies
 sudo bash scripts/deploy.sh deps
 ```
 
-`update` synchronizes application code and restarts the service without touching the virtual environment or installing dependencies. Run `deps` explicitly when `requirements.txt` changes or the environment needs to be recreated. A fresh `install` performs dependency setup automatically. The installer configures a narrowly scoped `sudoers` rule so the bot's service account can request only `systemctl --no-block restart content-manager.service`; the Settings restart button uses this permission. The rule is removed by `uninstall`.
+- `update` synchronizes application files and restarts the service. It does not recreate the virtual environment or install dependencies.
+- `deps` installs/updates dependencies from `requirements.txt`, recreates or upgrades the virtual environment, and restarts the service.
+- A fresh `install` performs dependency setup automatically.
+- The installer configures a narrowly scoped `sudoers` permission so the bot's service account can request only a non-blocking restart of `content-manager.service`. This is used by **Settings → Restart Service**.
 
-## Uninstall
-`sudo bash scripts/deploy.sh uninstall` removes the service and application but preserves configuration and database.
-`sudo bash scripts/deploy.sh uninstall --purge` additionally deletes token/configuration, TinyDB, and service user after typing `PURGE`.
+## Uninstallation
 
-## Paths
-App: `/opt/content-manager`; env: `/etc/content-manager/content-manager.env`; database: `/var/lib/content-manager/db.json`.
+Remove the application and service while keeping configuration and user data:
+
+```bash
+sudo bash scripts/deploy.sh uninstall
+```
+
+To also remove the Telegram token/configuration, TinyDB data, prompt library, and service account:
+
+```bash
+sudo bash scripts/deploy.sh uninstall --purge
+```
+
+The purge operation requires typing `PURGE` to confirm.
+
+## Files and directories
+
+| Path | Purpose |
+| --- | --- |
+| `/opt/content-manager` | Application code and virtual environment |
+| `/etc/content-manager/content-manager.env` | Telegram bot token and environment configuration |
+| `/var/lib/content-manager/db.json` | TinyDB database (settings, drafts, channels, and publication history) |
+| `/var/lib/content-manager/prompts` | Runtime System Message prompt library |
+| `/etc/systemd/system/content-manager.service` | systemd unit |
+
+The service runs as the unprivileged `contentmgr` system user. Application files are owned by root; writable application data is kept under `/var/lib/content-manager`.
+
+
+## LinkedIn publishing
+
+LinkedIn personal profiles and Company Pages are managed as publishing channels alongside Telegram channels. Select the destination from the same **Publish** channel picker; the bot routes the post to the corresponding platform automatically.
+
+### LinkedIn setup
+
+1. In the [LinkedIn Developer Portal](https://www.linkedin.com/developers/apps), create or select an application and copy its Client ID and Client Secret.
+2. Add an HTTPS Redirect URL in the application's **Auth** settings. For the no-callback-server workflow, you can register `https://oauth.pstmn.io/v1/browser-callback`.
+3. In **Settings → LinkedIn Integration**, save the Client ID, Client Secret, and exact Redirect URL.
+4. Choose **Connect Personal Profile** or **Connect Company Page Access**. Open the authorization link, approve the requested permissions, then copy the complete redirected URL from the browser address bar and send it to the bot.
+5. For a Company Page, add a channel using its numeric LinkedIn organization ID after company publishing access is connected.
+
+The application needs the **Share on LinkedIn** product and `w_member_social` permission for personal publishing. Personal profile identity lookup also uses LinkedIn OpenID Connect (`openid profile`). Company publishing additionally requires approved Community Management API access and `w_organization_social`; having administrator access to a Page alone does not grant API access.
+
+The bot stores LinkedIn credentials, OAuth tokens, and token expiry metadata in TinyDB under `/var/lib/content-manager/db.json`. Keep the data directory private and backed up securely. LinkedIn access tokens expire; reconnect the relevant account from **Settings → LinkedIn Integration** when required. The bot does not run a separate web callback service: it validates the OAuth `state` value when you paste the redirected URL into the bot.
+
+The bundled `linkedin.md` prompt is a LinkedIn-oriented adaptation of Snake & Gopher. It produces plain-text professional posts with a concise hook, practical engineering context, and relevant hashtags, without Telegram-specific formatting or channel links.

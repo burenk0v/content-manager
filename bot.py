@@ -5,7 +5,12 @@ import os
 import re
 import shutil
 import unicodedata
+import secrets
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlparse
+
+import aiohttp
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
@@ -213,6 +218,9 @@ class Form(StatesGroup):
     prompt_name = State()
     prompt_content = State()
     channel_entry = State()
+    linkedin_setting = State()
+    linkedin_callback = State()
+    linkedin_org_id = State()
 
 
 MODEL_CACHE = []
@@ -248,6 +256,7 @@ async def settings_text(extra=None):
         "🤖 Model: " + escape_md(get("model") or "not set"),
         "📄 Prompts: " + str(len(load_prompt_presets())),
         "📢 Publishing channels: " + str(len(C)),
+        "🔗 LinkedIn: " + ("credentials configured" if get("linkedin_client_id") and get("linkedin_client_secret") and get("linkedin_redirect_uri") else "not configured"),
     ]
     if extra:
         lines.extend(["", escape_md(extra)])
@@ -266,10 +275,11 @@ def settings_kb():
     b.button(text="🤖 Model", callback_data="cfg:model")
     b.button(text="📄 System Messages", callback_data="prompts:list")
     b.button(text="📢 Publishing Channels", callback_data="channels")
+    b.button(text="🔗 LinkedIn Integration", callback_data="linkedin:settings")
     b.button(text="🧪 Test LLM Connection", callback_data="test_llm")
     b.button(text="🔄 Restart Service", callback_data="service:restart")
     b.button(text="🏠 Main Menu", callback_data="home")
-    b.adjust(1, 2, 2, 1, 1, 1)
+    b.adjust(1, 2, 2, 1, 1, 1, 1)
     return b.as_markup()
 
 
@@ -883,16 +893,30 @@ async def channels_menu(callback, state: FSMContext):
     b = InlineKeyboardBuilder()
     channels = C.all()
     for item in channels:
-        b.button(text="📢 " + item["name"][:56], callback_data=f"channel:view:{item.doc_id}")
+        icon = "🔗" if item.get("platform") == "linkedin" else "📢"
+        b.button(text=icon + " " + item["name"][:56], callback_data=f"channel:view:{item.doc_id}")
     b.button(text="➕ Add Channel", callback_data="channel:add")
     b.button(text="⚙️ Back to Settings", callback_data="nav:settings")
     b.adjust(1)
-    text = "📢 Publishing Channels" if channels else "📢 Publishing Channels\n📭 No channels added yet."
+    text = "📢 Published Channels" if channels else "📢 Published Channels\n📭 No channels added yet."
     await callback.message.edit_text(text, reply_markup=b.as_markup(), parse_mode=None)
     await callback.answer()
 
 @dp.callback_query(F.data == "channel:add")
 async def channel_add(callback, state: FSMContext):
+    await state.clear()
+    b = InlineKeyboardBuilder()
+    b.button(text="✈️ Telegram Channel", callback_data="channel:add:telegram")
+    b.button(text="👤 LinkedIn Personal Profile", callback_data="linkedin:connect:member")
+    b.button(text="🏢 LinkedIn Company Page", callback_data="linkedin:company:add")
+    b.button(text="⬅️ Back to Channels", callback_data="channels")
+    b.adjust(1)
+    await callback.message.edit_text("Choose the type of publishing channel to add:", reply_markup=b.as_markup(), parse_mode=None)
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "channel:add:telegram")
+async def channel_add_telegram(callback, state: FSMContext):
     await state.set_state(Form.channel_entry)
     await state.update_data(
         channels_menu_message_id=callback.message.message_id,
@@ -1012,7 +1036,9 @@ async def channel_view(callback):
     b.button(text="🗑️ Remove Channel", callback_data=f"channel:delete:{doc_id}")
     b.button(text="⬅️ Back to Channels", callback_data="channels")
     b.adjust(1)
-    await callback.message.edit_text(f"{item['name']}\n{item['chat_id']}", reply_markup=b.as_markup(), parse_mode=None)
+    details = item.get("author_urn", item.get("chat_id", ""))
+    kind = "LinkedIn " + ("Company Page" if item.get("channel_type") == "organization" else "Personal Profile") if item.get("platform") == "linkedin" else "Telegram Channel"
+    await callback.message.edit_text(f"{item['name']}\n{kind}\n{details}", reply_markup=b.as_markup(), parse_mode=None)
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("channel:delete:"))
@@ -1299,11 +1325,17 @@ async def generate_post_for_record(message, post_id, edit=False):
     attempts = list(post.get("attempts", []))
     if post.get("content") and (not attempts or attempts[-1] != post["content"]):
         attempts.append(post["content"])
+    target_platform = "LinkedIn" if post.get("prompt_id") == "linkedin" else "Telegram"
+    format_instruction = (
+        "Use plain text suitable for LinkedIn. Do not use Markdown formatting."
+        if target_platform == "LinkedIn"
+        else "Use valid Telegram Markdown."
+    )
     prompt = (
-        "Create exactly one ready-to-publish Telegram channel post about this topic: "
+        "Create exactly one ready-to-publish " + target_platform + " post about this topic: "
         + post["topic"]
         + ". Follow all System Message requirements. Return only the single post, "
-        "without alternatives, explanations, or introductory text. Use valid Telegram Markdown."
+        "without alternatives, explanations, or introductory text. " + format_instruction
     )
     if attempts:
         previous = "\n\n".join(
@@ -1335,7 +1367,7 @@ async def generate_automatic_post(message, post_id, edit=True):
     duplicate = None
     for attempt in range(5):
         prompt = (
-            "Choose exactly one original, specific, useful topic for a Telegram post. "
+            "Choose exactly one original, specific, useful topic for the target publication. "
             "Use the following channel profile and editorial requirements to guide the choice. "
             "Return only the topic title, in one line. Do not write the post, explanations, "
             "hashtags, or alternatives.\n\nCHANNEL PROFILE AND EDITORIAL REQUIREMENTS:\n"
@@ -1693,12 +1725,21 @@ async def publish_generated(callback, bot: Bot):
         await callback.answer("⚠️ Post or channel not found, or the post has already been published.", show_alert=True)
         return
     try:
-        sent = await bot.send_message(
-            channel["chat_id"],
-            markdown_to_telegram_html(post["content"]),
-            parse_mode=ParseMode.HTML,
-        )
-        H.insert({"topic": post["topic"], "normalized_topic": normalize_topic(post["topic"]), "content": post["content"], "channel_id": channel["chat_id"], "channel_name": channel["name"], "published_message_id": sent.message_id, "published_at": sent.date.isoformat()})
+        if channel.get("platform") == "linkedin":
+            result_id = await publish_to_linkedin(channel, post["content"])
+            published_id = result_id or "published"
+            published_at = datetime.now(timezone.utc).isoformat()
+            history_channel_id = channel.get("chat_id", channel.get("author_urn", "linkedin"))
+        else:
+            sent = await bot.send_message(
+                channel["chat_id"],
+                markdown_to_telegram_html(post["content"]),
+                parse_mode=ParseMode.HTML,
+            )
+            published_id = sent.message_id
+            published_at = sent.date.isoformat()
+            history_channel_id = channel["chat_id"]
+        H.insert({"topic": post["topic"], "normalized_topic": normalize_topic(post["topic"]), "content": post["content"], "channel_id": history_channel_id, "channel_name": channel["name"], "published_message_id": published_id, "published_at": published_at})
         # The publication is now safely stored in history; remove the transient draft.
         P.remove(doc_ids=[post_id])
 
@@ -1728,6 +1769,299 @@ async def publish_generated(callback, bot: Bot):
         logging.exception("Publishing generated post failed")
         await callback.answer("❌ Publishing failed. Check the service logs.", show_alert=True)
         await callback.message.answer("❌ Publishing error: " + escape_md(str(error)[:900]))
+
+
+LINKEDIN_API_VERSION = "202610"
+
+
+def linkedin_headers(access_token):
+    return {
+        "Authorization": "Bearer " + access_token,
+        "LinkedIn-Version": LINKEDIN_API_VERSION,
+        "X-Restli-Protocol-Version": "2.0.0",
+        "Content-Type": "application/json",
+    }
+
+
+def linkedin_plain_text(markdown):
+    value = re.sub(r"\x60{3}[a-zA-Z0-9_-]*\n?(.*?)\x60{3}", r"\1", markdown, flags=re.S)
+    value = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1 (\2)", value)
+    value = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", value)
+    value = re.sub(r"(?m)^\s*[-*+]\s+", "• ", value)
+    value = re.sub(r"(?m)^\s*>\s?", "", value)
+    value = re.sub(r"[*_~\x60]", "", value)
+    return value.strip()
+
+
+def linkedin_access_token(channel):
+    token_key = "linkedin_org_access_token" if channel.get("channel_type") == "organization" else "linkedin_member_access_token"
+    expiry_key = token_key + "_expires_at"
+    token = get(token_key)
+    if not token:
+        raise ValueError("LinkedIn is not connected for this channel. Open Settings → LinkedIn Integration and connect it first.")
+    expires_at = get(expiry_key)
+    if expires_at:
+        try:
+            if datetime.fromisoformat(expires_at) <= datetime.now(timezone.utc):
+                raise ValueError("The LinkedIn access token has expired. Reconnect LinkedIn in Settings.")
+        except ValueError as error:
+            if "expired" in str(error):
+                raise
+            logging.warning("Could not parse LinkedIn token expiry; attempting publication")
+    return token
+
+
+async def publish_to_linkedin(channel, markdown):
+    token = linkedin_access_token(channel)
+    commentary = linkedin_plain_text(markdown)
+    if not commentary:
+        raise ValueError("The LinkedIn post is empty after formatting.")
+    payload = {
+        "author": channel["author_urn"],
+        "commentary": commentary,
+        "visibility": "PUBLIC",
+        "distribution": {
+            "feedDistribution": "MAIN_FEED",
+            "targetEntities": [],
+            "thirdPartyDistributionChannels": [],
+        },
+        "lifecycleState": "PUBLISHED",
+        "isReshareDisabledByAuthor": False,
+    }
+    timeout = aiohttp.ClientTimeout(total=45)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(
+            "https://api.linkedin.com/rest/posts",
+            headers=linkedin_headers(token),
+            json=payload,
+        ) as response:
+            body = await response.text()
+            if response.status not in (200, 201):
+                raise RuntimeError(f"LinkedIn API returned HTTP {response.status}: {body[:700]}")
+            return response.headers.get("x-restli-id", "")
+
+
+def linkedin_settings_keyboard():
+    b = InlineKeyboardBuilder()
+    b.button(text="🆔 Set Client ID", callback_data="linkedin:setting:client_id")
+    b.button(text="🔐 Set Client Secret", callback_data="linkedin:setting:client_secret")
+    b.button(text="↗️ Set Redirect URL", callback_data="linkedin:setting:redirect_uri")
+    b.button(text="👤 Connect Personal Profile", callback_data="linkedin:connect:member")
+    b.button(text="🏢 Connect Company Page Access", callback_data="linkedin:connect:organization")
+    b.button(text="➕ Add Company Page Channel", callback_data="linkedin:company:add")
+    b.button(text="⬅️ Back to Settings", callback_data="nav:settings")
+    b.adjust(1)
+    return b.as_markup()
+
+
+@dp.callback_query(F.data == "linkedin:settings")
+async def linkedin_settings(callback):
+    status = []
+    for label, key in (("Client ID", "linkedin_client_id"), ("Client Secret", "linkedin_client_secret"), ("Redirect URL", "linkedin_redirect_uri")):
+        status.append(f"{label}: {'configured' if get(key) else 'not set'}")
+    status.append("Personal profile: " + ("connected" if get("linkedin_member_access_token") else "not connected"))
+    status.append("Company access: " + ("connected" if get("linkedin_org_access_token") else "not connected"))
+    await callback.message.edit_text(
+        "🔗 LinkedIn Integration\n\n" + "\n".join(status) +
+        "\n\nRegister the Redirect URL in your LinkedIn app's Auth settings. "
+        "For a no-server setup, you can use https://oauth.pstmn.io/v1/browser-callback and paste the returned URL here.",
+        reply_markup=linkedin_settings_keyboard(),
+        parse_mode=None,
+    )
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("linkedin:setting:"))
+async def linkedin_setting_begin(callback, state: FSMContext):
+    key = callback.data.rsplit(":", 1)[1]
+    labels = {
+        "client_id": ("linkedin_client_id", "Send the LinkedIn Application Client ID."),
+        "client_secret": ("linkedin_client_secret", "Send the LinkedIn Application Client Secret. Your message will be deleted where possible."),
+        "redirect_uri": ("linkedin_redirect_uri", "Send the exact HTTPS Redirect URL registered in your LinkedIn app."),
+    }
+    if key not in labels:
+        await callback.answer("Unknown LinkedIn setting.", show_alert=True)
+        return
+    await state.set_state(Form.linkedin_setting)
+    await state.update_data(linkedin_setting_key=labels[key][0])
+    b = InlineKeyboardBuilder()
+    b.button(text="❌ Cancel", callback_data="linkedin:settings")
+    await callback.message.edit_text(labels[key][1] + "\n\nSend /cancel to abort.", reply_markup=b.as_markup(), parse_mode=None)
+    await callback.answer()
+
+
+@dp.message(Form.linkedin_setting)
+async def linkedin_setting_save(message, state: FSMContext):
+    value = (message.text or "").strip()
+    if not value:
+        await message.answer("⚠️ Value cannot be empty.")
+        return
+    data = await state.get_data()
+    key = data.get("linkedin_setting_key")
+    if key not in {"linkedin_client_id", "linkedin_client_secret", "linkedin_redirect_uri"}:
+        await state.clear()
+        await message.answer("⚠️ Unknown LinkedIn setting.")
+        return
+    if key == "linkedin_redirect_uri" and not value.startswith("https://"):
+        await message.answer("⚠️ Redirect URL must use HTTPS. Please try again.")
+        return
+    setv(key, value)
+    if key == "linkedin_client_secret":
+        try:
+            await message.delete()
+        except Exception:
+            logging.warning("Could not delete LinkedIn Client Secret message")
+    await state.clear()
+    await message.answer("✅ LinkedIn setting saved.", reply_markup=linkedin_settings_keyboard())
+
+
+@dp.callback_query(F.data.startswith("linkedin:connect:"))
+async def linkedin_connect(callback, state: FSMContext):
+    connection_type = callback.data.rsplit(":", 1)[1]
+    if connection_type not in {"member", "organization"}:
+        await callback.answer("Unknown LinkedIn connection type.", show_alert=True)
+        return
+    client_id, redirect_uri = get("linkedin_client_id"), get("linkedin_redirect_uri")
+    if not client_id or not get("linkedin_client_secret") or not redirect_uri:
+        await callback.answer("Configure Client ID, Client Secret, and Redirect URL first.", show_alert=True)
+        return
+    scope = "openid profile w_member_social" if connection_type == "member" else "openid profile w_organization_social"
+    state_value = secrets.token_urlsafe(24)
+    setv("linkedin_oauth_state", state_value)
+    setv("linkedin_oauth_type", connection_type)
+    params = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "state": state_value,
+        "scope": scope,
+    }
+    auth_url = "https://www.linkedin.com/oauth/v2/authorization?" + urlencode(params)
+    await state.set_state(Form.linkedin_callback)
+    b = InlineKeyboardBuilder()
+    b.button(text="🔗 Open LinkedIn Authorization", url=auth_url)
+    b.button(text="❌ Cancel", callback_data="linkedin:settings")
+    b.adjust(1)
+    await callback.message.edit_text(
+        "Authorize Content Manager in LinkedIn. After approval, copy the complete URL from the browser address bar and send it here.\n\n"
+        "The URL must contain the authorization code and state. Submit it promptly because authorization codes expire.",
+        reply_markup=b.as_markup(),
+        parse_mode=None,
+    )
+    await callback.answer()
+
+
+@dp.message(Form.linkedin_callback)
+async def linkedin_oauth_callback(message, state: FSMContext):
+    raw = (message.text or "").strip()
+    try:
+        parsed = urlparse(raw)
+        query = parse_qs(parsed.query)
+        code = (query.get("code") or [""])[0]
+        returned_state = (query.get("state") or [""])[0]
+        expected_state = get("linkedin_oauth_state")
+        connection_type = get("linkedin_oauth_type")
+        if not code or not returned_state or not expected_state or not secrets.compare_digest(returned_state, expected_state):
+            raise ValueError("The callback URL is missing code/state or the state does not match. Start LinkedIn authorization again.")
+        data = {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": get("linkedin_redirect_uri"),
+            "client_id": get("linkedin_client_id"),
+            "client_secret": get("linkedin_client_secret"),
+        }
+        timeout = aiohttp.ClientTimeout(total=45)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post("https://www.linkedin.com/oauth/v2/accessToken", data=data) as response:
+                token_data = await response.json(content_type=None)
+                if response.status != 200:
+                    raise RuntimeError("LinkedIn token exchange failed: " + str(token_data)[:600])
+            access_token = token_data["access_token"]
+            async with session.get(
+                "https://api.linkedin.com/v2/userinfo",
+                headers={"Authorization": "Bearer " + access_token},
+            ) as response:
+                profile = await response.json(content_type=None)
+                if response.status != 200:
+                    raise RuntimeError("Could not read LinkedIn profile. Ensure the app has the OpenID Connect product and profile scope: " + str(profile)[:500])
+        expires = int(token_data.get("expires_in", 0))
+        expires_at = (datetime.now(timezone.utc) + timedelta(seconds=expires)).isoformat() if expires else ""
+        if connection_type == "member":
+            member_id = profile.get("sub")
+            if not member_id:
+                raise ValueError("LinkedIn did not return a member ID.")
+            setv("linkedin_member_access_token", access_token)
+            setv("linkedin_member_access_token_expires_at", expires_at)
+            name = profile.get("name") or "LinkedIn Personal Profile"
+            urn = "urn:li:person:" + member_id
+            chat_id = "linkedin:member:" + member_id
+            existing = C.get(Q.chat_id == chat_id)
+            record = {"name": name + " · LinkedIn", "chat_id": chat_id, "platform": "linkedin", "channel_type": "member", "author_urn": urn}
+            if existing:
+                C.update(record, doc_ids=[existing.doc_id])
+            else:
+                C.insert(record)
+            result = "✅ LinkedIn personal profile connected and added to Published Channels."
+        elif connection_type == "organization":
+            setv("linkedin_org_access_token", access_token)
+            setv("linkedin_org_access_token_expires_at", expires_at)
+            result = "✅ LinkedIn company publishing access connected. Now add a Company Page using its numeric organization ID."
+        else:
+            raise ValueError("Unknown OAuth connection type.")
+        setv("linkedin_oauth_state", "")
+        await state.clear()
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        await message.answer(result, reply_markup=linkedin_settings_keyboard())
+    except Exception as error:
+        logging.exception("LinkedIn OAuth flow failed")
+        await message.answer("❌ LinkedIn connection failed: " + str(error)[:900] + "\n\nYou can retry from Settings → LinkedIn Integration.")
+
+
+@dp.callback_query(F.data == "linkedin:company:add")
+async def linkedin_company_add(callback, state: FSMContext):
+    if not get("linkedin_org_access_token"):
+        await callback.answer("Connect LinkedIn Company Page Access first.", show_alert=True)
+        return
+    await state.set_state(Form.linkedin_org_id)
+    b = InlineKeyboardBuilder()
+    b.button(text="❌ Cancel", callback_data="linkedin:settings")
+    await callback.message.edit_text(
+        "Send the numeric LinkedIn organization ID for your Company Page. You can find it in the page URL or LinkedIn Page admin details.",
+        reply_markup=b.as_markup(),
+        parse_mode=None,
+    )
+    await callback.answer()
+
+
+@dp.message(Form.linkedin_org_id)
+async def linkedin_company_save(message, state: FSMContext):
+    organization_id = (message.text or "").strip()
+    if not re.fullmatch(r"[0-9]+", organization_id):
+        await message.answer("Send only the numeric organization ID.")
+        return
+    urn = "urn:li:organization:" + organization_id
+    chat_id = "linkedin:organization:" + organization_id
+    existing = C.get(Q.chat_id == chat_id)
+    record = {
+        "name": "LinkedIn Company Page " + organization_id,
+        "chat_id": chat_id,
+        "platform": "linkedin",
+        "channel_type": "organization",
+        "author_urn": urn,
+    }
+    if existing:
+        C.update(record, doc_ids=[existing.doc_id])
+    else:
+        C.insert(record)
+    await state.clear()
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    await message.answer("✅ LinkedIn Company Page added to Published Channels.", reply_markup=linkedin_settings_keyboard())
 
 
 async def main():
