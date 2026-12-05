@@ -1920,19 +1920,28 @@ async def linkedin_setting_save(message, state: FSMContext, bot: Bot):
     if key == "linkedin_redirect_uri" and not value.startswith("https://"):
         await message.answer("⚠️ Redirect URL must use HTTPS. Please try again.")
         return
-    setv(key, value)
-    if key == "linkedin_client_secret":
+    input_deleted = True
+    if key in {"linkedin_client_id", "linkedin_client_secret"}:
         try:
-            await message.delete()
+            await bot.delete_message(
+                chat_id=message.chat.id,
+                message_id=message.message_id,
+            )
         except Exception:
-            logging.warning("Could not delete LinkedIn Client Secret message")
+            input_deleted = False
+            logging.exception("Could not delete LinkedIn credential input message")
+    setv(key, value)
+    updated_text = linkedin_settings_text()
+    if not input_deleted:
+        updated_text += "\n\n⚠️ Telegram could not delete the credential message. Please delete it manually from this chat."
     updated = await edit_menu(
-        bot, state, linkedin_settings_text(), linkedin_settings_keyboard()
+        bot, state, updated_text, linkedin_settings_keyboard()
     )
     await state.clear()
     if not updated:
         await message.answer(
-            "✅ LinkedIn setting saved.",
+            "✅ LinkedIn setting saved." if input_deleted else
+            "⚠️ LinkedIn setting saved, but Telegram could not delete the credential message. Please delete it manually.",
             reply_markup=linkedin_settings_keyboard(),
         )
 
