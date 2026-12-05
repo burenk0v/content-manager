@@ -1960,12 +1960,16 @@ async def linkedin_connect(callback, state: FSMContext):
     }
     auth_url = "https://www.linkedin.com/oauth/v2/authorization?" + urlencode(params)
     await state.set_state(Form.linkedin_callback)
+    await state.update_data(
+        menu_message_id=callback.message.message_id,
+        menu_chat_id=callback.message.chat.id,
+    )
     b = InlineKeyboardBuilder()
     b.button(text="🔗 Open LinkedIn Authorization", url=auth_url)
     b.button(text="❌ Cancel", callback_data="linkedin:settings")
     b.adjust(1)
     await callback.message.edit_text(
-        "Authorize Content Manager in LinkedIn. After approval, copy the complete URL from the browser address bar and send it here.\n\n"
+        "Authorize Content Manager in LinkedIn. After approval, copy the complete URL from the browser address bar and send it here.\\n\\n"
         "The URL must contain the authorization code and state. Submit it promptly because authorization codes expire.",
         reply_markup=b.as_markup(),
         parse_mode=None,
@@ -1973,12 +1977,39 @@ async def linkedin_connect(callback, state: FSMContext):
     await callback.answer()
 
 
+async def update_linkedin_oauth_message(bot, state, text):
+    data = await state.get_data()
+    chat_id = data.get("menu_chat_id")
+    message_id = data.get("menu_message_id")
+    if not chat_id or not message_id:
+        logging.error("LinkedIn OAuth menu message reference is missing")
+        return False
+    try:
+        await bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=message_id,
+            text=text,
+            reply_markup=linkedin_settings_keyboard(),
+            parse_mode=None,
+        )
+        return True
+    except Exception:
+        logging.exception("Could not update the LinkedIn OAuth menu message")
+        return False
+
+
 @dp.message(Form.linkedin_callback)
-async def linkedin_oauth_callback(message, state: FSMContext):
+async def linkedin_oauth_callback(message, state: FSMContext, bot: Bot):
     raw = (message.text or "").strip()
     try:
         parsed = urlparse(raw)
         query = parse_qs(parsed.query)
+        if query.get("error"):
+            error_name = query["error"][0]
+            error_description = (query.get("error_description") or [""])[0]
+            details = error_description or error_name
+            raise ValueError("LinkedIn authorization was denied: " + details[:700])
+
         code = (query.get("code") or [""])[0]
         returned_state = (query.get("state") or [""])[0]
         expected_state = get("linkedin_oauth_state")
@@ -2031,15 +2062,24 @@ async def linkedin_oauth_callback(message, state: FSMContext):
         else:
             raise ValueError("Unknown OAuth connection type.")
         setv("linkedin_oauth_state", "")
-        await state.clear()
+        await update_linkedin_oauth_message(
+            bot, state, linkedin_settings_text() + "\\n\\n" + result
+        )
+    except Exception as error:
+        logging.exception("LinkedIn OAuth flow failed")
+        await update_linkedin_oauth_message(
+            bot,
+            state,
+            linkedin_settings_text() + "\\n\\n❌ LinkedIn connection failed: "
+            + str(error)[:900]
+            + "\\n\\nYou can retry from Settings → LinkedIn Integration.",
+        )
+    finally:
         try:
             await message.delete()
         except Exception:
-            pass
-        await message.answer(result, reply_markup=linkedin_settings_keyboard())
-    except Exception as error:
-        logging.exception("LinkedIn OAuth flow failed")
-        await message.answer("❌ LinkedIn connection failed: " + str(error)[:900] + "\n\nYou can retry from Settings → LinkedIn Integration.")
+            logging.warning("Could not delete LinkedIn OAuth callback URL message")
+        await state.clear()
 
 
 @dp.callback_query(F.data == "linkedin:company:add")
