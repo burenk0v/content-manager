@@ -18,6 +18,7 @@ from aiogram.enums import ParseMode
 from aiogram.filters import Command, BaseFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
+from aiogram.filters import StateFilter
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import Message, CallbackQuery
 from aiogram.exceptions import TelegramBadRequest
@@ -330,7 +331,7 @@ async def begin_input(callback, state, state_value, prompt):
     b = InlineKeyboardBuilder()
     b.button(text="❌ Cancel", callback_data="nav:cancel")
     await callback.message.edit_text(
-        prompt + "\n\nSend /cancel to cancel.", reply_markup=b.as_markup()
+        prompt, reply_markup=b.as_markup()
     )
     await callback.answer()
 
@@ -338,7 +339,7 @@ async def begin_input(callback, state, state_value, prompt):
 async def save_setting(message, state, key, label, bot):
     value = (message.text or "").strip()
     if not value:
-        await message.answer("⚠️ The value cannot be empty. Please try again or send /cancel.")
+        await message.answer("⚠️ The value cannot be empty. Please try again.")
         return
     setv(key, value)
     if key == "api_key":
@@ -616,7 +617,7 @@ async def create_prompt(callback, state: FSMContext):
 async def prompt_name_received(message, state: FSMContext, bot: Bot):
     title = (message.text or "").strip()
     if not title:
-        await message.answer("⚠️ Prompt name cannot be empty. Try again or send /cancel.")
+        await message.answer("⚠️ Prompt name cannot be empty. Try again.")
         return
     await state.update_data(prompt_title=title)
     await state.set_state(Form.prompt_content)
@@ -633,7 +634,7 @@ async def prompt_name_received(message, state: FSMContext, bot: Bot):
 async def prompt_content_received(message, state: FSMContext, bot: Bot):
     content = (message.text or "").strip()
     if not content:
-        await message.answer("⚠️ Prompt text cannot be empty. Try again or send /cancel.")
+        await message.answer("⚠️ Prompt text cannot be empty. Try again.")
         return
     data = await state.get_data()
     old_prompt_id = data.get("old_prompt_id")
@@ -708,7 +709,7 @@ async def delete_prompt(callback):
 @dp.message(Command("set_base_url"))
 async def base_command(message, state: FSMContext):
     await state.set_state(Form.base)
-    await message.answer("🌐 Send the API Base URL. Send /cancel to cancel.")
+    await message.answer("🌐 Send the API Base URL.")
 
 
 @dp.message(Form.base)
@@ -719,7 +720,7 @@ async def base_save(message, state: FSMContext, bot: Bot):
 @dp.message(Command("set_api_key"))
 async def key_command(message, state: FSMContext):
     await state.set_state(Form.key)
-    await message.answer("🔑 Send the API token. Send /cancel to cancel.")
+    await message.answer("🔑 Send the API token.")
 
 
 @dp.message(Form.key)
@@ -736,7 +737,7 @@ async def model_command(message, state: FSMContext):
         await message.answer("✅ Model saved.", reply_markup=settings_kb())
     else:
         await state.set_state(Form.model)
-        await message.answer("🤖 Send the model name or use /set_model MODEL_ID. Send /cancel to cancel.")
+        await message.answer("🤖 Send the model name or use /set_model MODEL_ID.")
 
 
 @dp.message(Form.model)
@@ -1575,7 +1576,7 @@ async def generate_auto_command(message):
     )
 
 
-@dp.message(F.text & ~F.text.startswith("/"))
+@dp.message(StateFilter(None), F.text & ~F.text.startswith("/"))
 async def incoming_topic(message):
     topic = (message.text or "").strip()
     if not topic:
@@ -1886,7 +1887,7 @@ async def linkedin_setting_begin(callback, state: FSMContext):
     await state.update_data(linkedin_setting_key=labels[key][0])
     b = InlineKeyboardBuilder()
     b.button(text="❌ Cancel", callback_data="linkedin:settings")
-    await callback.message.edit_text(labels[key][1] + "\n\nSend /cancel to abort.", reply_markup=b.as_markup(), parse_mode=None)
+    await callback.message.edit_text(labels[key][1], reply_markup=b.as_markup(), parse_mode=None)
     await callback.answer()
 
 
