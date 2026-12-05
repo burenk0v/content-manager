@@ -1345,11 +1345,14 @@ def parse_judge_response(raw):
     if verdict not in {"PASS", "REJECT"}:
         raise ValueError("Judge returned an unknown verdict.")
     score = result.get("score")
-    if not isinstance(score, (int, float)) or not 0 <= score <= 100:
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 100:
         raise ValueError("Judge returned an invalid score.")
     if not isinstance(result.get("issues", []), list):
         raise ValueError("Judge returned an invalid issues list.")
     feedback = result.get("feedback", "")
+    if not isinstance(feedback, str):
+        feedback = str(feedback)
+    feedback = feedback.strip()
     if verdict == "REJECT" and not feedback:
         feedback = "\n".join(
             str(item.get("suggestion") or item.get("description") or "")
