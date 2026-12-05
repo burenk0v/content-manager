@@ -1302,7 +1302,7 @@ async def send_draft_preview(message, post_id, content, topic, keyboard, warning
         markdown = f"> ⚠️ {warning}\n\n" + markdown
     old_chat_id, old_message_id = old_preview or (None, None)
 
-    if len(markdown) <= 3800:
+    if len(markdown) <= 3000:
         rendered = markdown_to_telegram_html(content)
         if warning:
             rendered = "⚠️ " + warning + "\n\n" + rendered
@@ -1320,9 +1320,9 @@ async def send_draft_preview(message, post_id, content, topic, keyboard, warning
                 file.write(markdown)
             sent = await message.answer_document(
                 document=FSInputFile(file_path, filename=f"draft-{post_id}.md"),
-                caption=f"📝 **{topic[:180]}**\nFull draft attached as a Markdown file.",
+                caption=f"📝 {topic[:180]}\nFull draft attached as a Markdown file.",
                 reply_markup=keyboard,
-                parse_mode=ParseMode.MARKDOWN,
+                parse_mode=None,
             )
         finally:
             try:
