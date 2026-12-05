@@ -1855,17 +1855,28 @@ def linkedin_settings_keyboard():
     return b.as_markup()
 
 
-@dp.callback_query(F.data == "linkedin:settings")
-async def linkedin_settings(callback):
+def linkedin_settings_text():
     status = []
     for label, key in (("Client ID", "linkedin_client_id"), ("Client Secret", "linkedin_client_secret"), ("Redirect URL", "linkedin_redirect_uri")):
         status.append(f"{label}: {'configured' if get(key) else 'not set'}")
     status.append("Personal profile: " + ("connected" if get("linkedin_member_access_token") else "not connected"))
     status.append("Company access: " + ("connected" if get("linkedin_org_access_token") else "not connected"))
-    await callback.message.edit_text(
+    return (
         "🔗 LinkedIn Integration\\n\\n" + "\\n".join(status) +
         "\\n\\nRegister the Redirect URL in your LinkedIn app's Auth settings. " +
-        "For a no-server setup, you can use https://oauth.pstmn.io/v1/browser-callback and paste the returned URL here.",
+        "For a no-server setup, you can use https://oauth.pstmn.io/v1/browser-callback and paste the returned URL here."
+    )
+
+
+@dp.callback_query(F.data == "linkedin:settings")
+async def linkedin_settings(callback, state: FSMContext):
+    await state.clear()
+    await state.update_data(
+        menu_message_id=callback.message.message_id,
+        menu_chat_id=callback.message.chat.id,
+    )
+    await callback.message.edit_text(
+        linkedin_settings_text(),
         reply_markup=linkedin_settings_keyboard(),
         parse_mode=None,
     )
@@ -1883,7 +1894,11 @@ async def linkedin_setting_begin(callback, state: FSMContext):
         await callback.answer("Unknown LinkedIn setting.", show_alert=True)
         return
     await state.set_state(Form.linkedin_setting)
-    await state.update_data(linkedin_setting_key=labels[key][0])
+    await state.update_data(
+        linkedin_setting_key=labels[key][0],
+        menu_message_id=callback.message.message_id,
+        menu_chat_id=callback.message.chat.id,
+    )
     b = InlineKeyboardBuilder()
     b.button(text="❌ Cancel", callback_data="linkedin:settings")
     await callback.message.edit_text(labels[key][1], reply_markup=b.as_markup(), parse_mode=None)
@@ -1891,7 +1906,7 @@ async def linkedin_setting_begin(callback, state: FSMContext):
 
 
 @dp.message(Form.linkedin_setting)
-async def linkedin_setting_save(message, state: FSMContext):
+async def linkedin_setting_save(message, state: FSMContext, bot: Bot):
     value = (message.text or "").strip()
     if not value:
         await message.answer("⚠️ Value cannot be empty.")
@@ -1911,8 +1926,15 @@ async def linkedin_setting_save(message, state: FSMContext):
             await message.delete()
         except Exception:
             logging.warning("Could not delete LinkedIn Client Secret message")
+    updated = await edit_menu(
+        bot, state, linkedin_settings_text(), linkedin_settings_keyboard()
+    )
     await state.clear()
-    await message.answer("✅ LinkedIn setting saved.", reply_markup=linkedin_settings_keyboard())
+    if not updated:
+        await message.answer(
+            "✅ LinkedIn setting saved.",
+            reply_markup=linkedin_settings_keyboard(),
+        )
 
 
 @dp.callback_query(F.data.startswith("linkedin:connect:"))
