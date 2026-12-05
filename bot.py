@@ -1777,8 +1777,8 @@ async def regenerate_post(callback):
     if not post or post.get("status") == "published":
         await callback.answer("⚠️ This draft cannot be regenerated.", show_alert=True)
         return
-    if post.get("status") == "generating":
-        await callback.answer("⏳ Generation is already in progress.", show_alert=True)
+    if post.get("status") in {"generating", "judging"}:
+        await callback.answer("⏳ Generation or review is already in progress.", show_alert=True)
         return
     P.update({"judge_regenerations": 0, "judge_feedback_history": [], "judge_review_history": [], "judge_status": "pending"}, doc_ids=[post_id])
     await callback.answer("🔄 Regenerating…")
