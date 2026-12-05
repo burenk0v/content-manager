@@ -9,6 +9,7 @@ import unicodedata
 import secrets
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+import tempfile
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import aiohttp
@@ -21,7 +22,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.filters import StateFilter
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import Message, CallbackQuery
+from aiogram.types import Message, CallbackQuery, FSInputFile
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from openai import AsyncOpenAI
@@ -1261,46 +1262,88 @@ async def open_saved_draft(callback, bot: Bot):
     if post.get("content"):
         keyboard.button(text="📢 Publish", callback_data=f"pub:{post_id}")
         keyboard.button(text="🔄 Regenerate", callback_data=f"regen:{post_id}")
-        rendered = f"*{escape_md(post.get('topic', 'Untitled'))}*\n\n{post['content']}"
     else:
         keyboard.button(text="🔄 Regenerate", callback_data=f"regen:{post_id}")
+    keyboard.button(text="❌ Cancel", callback_data=f"draft:cancel:{post_id}")
+    keyboard.adjust(2, 1)
+
+    if post.get("content"):
+        sent = await send_draft_preview(
+            callback.message, post_id, post["content"], post.get("topic", "Untitled"),
+            keyboard.as_markup(),
+            old_preview=(post.get("draft_chat_id"), post.get("draft_message_id")),
+        )
+    else:
         rendered = (
             f"❌ Generation failed\n\n*{escape_md(post.get('topic', 'Untitled'))}*"
             "\n\nThis draft has no content yet. You can try generating it again."
         )
-    keyboard.button(text="❌ Cancel", callback_data=f"draft:cancel:{post_id}")
-    keyboard.adjust(2, 1)
-
-    chat_id = post.get("draft_chat_id")
-    message_id = post.get("draft_message_id")
-    sent = None
-    if chat_id and message_id:
-        try:
-            sent = await bot.edit_message_text(
-                rendered, chat_id=chat_id, message_id=message_id,
-                reply_markup=keyboard.as_markup(),
-            )
-        except TelegramBadRequest:
-            sent = None
-    if sent is None:
-        try:
+        chat_id, message_id = post.get("draft_chat_id"), post.get("draft_message_id")
+        sent = None
+        if chat_id and message_id:
+            try:
+                sent = await bot.edit_message_text(rendered, chat_id=chat_id, message_id=message_id, reply_markup=keyboard.as_markup())
+            except TelegramBadRequest:
+                pass
+        if sent is None:
             sent = await callback.message.answer(rendered, reply_markup=keyboard.as_markup())
-        except TelegramBadRequest:
-            plain = f"{post.get('topic', 'Untitled')}\n\n{post.get('content') or '❌ Generation failed. Please try again.'}"
-            sent = await callback.message.answer(
-                plain, parse_mode=None, reply_markup=keyboard.as_markup()
-            )
-    P.update(
-        {
-            "draft_chat_id": sent.chat.id,
-            "draft_message_id": sent.message_id,
-            "drafts_menu_chat_id": callback.message.chat.id,
-            "drafts_menu_message_id": callback.message.message_id,
-            "drafts_menu_page": menu_page,
-        },
-        doc_ids=[post_id],
-    )
+        P.update({"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id}, doc_ids=[post_id])
+    P.update({
+        "drafts_menu_chat_id": callback.message.chat.id,
+        "drafts_menu_message_id": callback.message.message_id,
+        "drafts_menu_page": menu_page,
+    }, doc_ids=[post_id])
     await callback.answer()
+
+
+async def send_draft_preview(message, post_id, content, topic, keyboard, warning=None, old_preview=None, edit=False):
+    # Keep ordinary drafts inline; long posts are delivered as Markdown files.
+    markdown = f"# {topic.strip() or 'Untitled'}\n\n{content.strip()}\n"
+    if warning:
+        markdown = f"> ⚠️ {warning}\n\n" + markdown
+    old_chat_id, old_message_id = old_preview or (None, None)
+
+    if len(markdown) <= 3000:
+        rendered = markdown_to_telegram_html(content)
+        if warning:
+            rendered = "⚠️ " + warning + "\n\n" + rendered
+        if edit:
+            try:
+                sent = await message.edit_text(rendered, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+            except TelegramBadRequest:
+                sent = await message.answer(rendered, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+        else:
+            sent = await message.answer(rendered, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+    else:
+        fd, file_path = tempfile.mkstemp(prefix=f"content-manager-draft-{post_id}-", suffix=".md", dir=DATA)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as file:
+                file.write(markdown)
+            sent = await message.answer_document(
+                document=FSInputFile(file_path, filename=f"draft-{post_id}.md"),
+                caption=f"📝 {topic[:180]}\nFull draft attached as a Markdown file.",
+                reply_markup=keyboard,
+                parse_mode=None,
+            )
+        finally:
+            try:
+                os.unlink(file_path)
+            except OSError:
+                logging.warning("Could not remove temporary Markdown draft file %s", file_path)
+
+    if old_chat_id and old_message_id and (old_chat_id, old_message_id) != (sent.chat.id, sent.message_id):
+        try:
+            await message.bot.delete_message(chat_id=old_chat_id, message_id=old_message_id)
+        except TelegramBadRequest:
+            logging.info("Could not remove previous draft preview %s", old_message_id)
+    elif edit and (message.chat.id, message.message_id) != (sent.chat.id, sent.message_id):
+        try:
+            await message.bot.delete_message(chat_id=message.chat.id, message_id=message.message_id)
+        except TelegramBadRequest:
+            logging.info("Could not remove replaced draft preview message")
+
+    P.update({"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id}, doc_ids=[post_id])
+    return sent
 
 
 async def deliver_generated_post(message, post_id, content, topic, edit=False, warning=None):
@@ -1309,14 +1352,11 @@ async def deliver_generated_post(message, post_id, content, topic, edit=False, w
     b.button(text="🔄 Regenerate", callback_data=f"regen:{post_id}")
     b.button(text="❌ Cancel", callback_data=f"draft:cancel:{post_id}")
     b.adjust(2, 1)
-    rendered = markdown_to_telegram_html(content)
-    if warning:
-        rendered = "⚠️ " + warning + "\n\n" + rendered
-    sent = (
-        await message.edit_text(rendered, reply_markup=b.as_markup(), parse_mode=ParseMode.HTML)
-        if edit else await message.answer(rendered, reply_markup=b.as_markup(), parse_mode=ParseMode.HTML)
+    post = P.get(doc_id=post_id) or {}
+    await send_draft_preview(
+        message, post_id, content, topic, b.as_markup(), warning=warning,
+        old_preview=(post.get("draft_chat_id"), post.get("draft_message_id")), edit=edit,
     )
-    P.update({"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id}, doc_ids=[post_id])
 
 
 def load_judge_prompt():
@@ -1750,6 +1790,11 @@ async def cancel_draft(callback, bot: Bot):
         )
     except TelegramBadRequest:
         pass
+    if post.get("draft_chat_id") and post.get("draft_message_id"):
+        try:
+            await bot.delete_message(chat_id=post["draft_chat_id"], message_id=post["draft_message_id"])
+        except TelegramBadRequest:
+            pass
     if post.get("source_chat_id") and post.get("source_message_id"):
         try:
             await bot.delete_message(
