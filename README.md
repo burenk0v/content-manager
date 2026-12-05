@@ -11,6 +11,7 @@ There is no web UI, HTTP API, Docker, PostgreSQL, or external database.
 - Automatically compare generated topics with the full published-topic history across all configured channels. Near-duplicates (similarity score of 90% or higher) are rejected; automatic topic selection retries up to five times.
 - For manually supplied topics, show a duplicate warning and let you decide whether to continue.
 - Review generated drafts and **Publish**, **Regenerate**, or **Cancel** them.
+- Automatically review every generated draft with a separate AI Judge before showing it. Rejected drafts are regenerated with actionable feedback, up to five automatic retries; if all retries fail, the last draft is shown with a warning.
 - Select the destination channel at publishing time.
 - Browse saved drafts and published-topic history from the main menu.
 - Manage the prompt library in **Settings → System Messages**: view, edit, create, and delete prompts.
@@ -58,6 +59,12 @@ There are two ways to start:
 Review the draft and choose **📢 Publish**, **🔄 Regenerate**, or **❌ Cancel**. Publishing asks you to select one of the configured channels. A successful publication is added to the published-topic history and the temporary draft flow is cleaned up.
 
 The **📝 Drafts** menu lets you reopen saved drafts, including failed or unfinished generations. The **📚 Published Topics** menu shows publication history.
+
+### AI content review
+
+Every generated draft is checked by an independent Judge using the bundled `prompts/judge.md` system prompt. The Judge evaluates compliance with the selected System Message, relevance, factual and technical accuracy, readability, and platform compatibility. If it rejects a draft, its actionable feedback is passed to the generator and the draft is regenerated. The bot allows the initial generation plus up to five automatic regenerations. If the Judge still rejects the fifth regenerated draft, the last version is delivered with a clear warning for manual review; it is not silently treated as approved.
+
+The Judge uses the currently configured AI provider and model in a separate request. Its prompt is installed into `/var/lib/content-manager/prompts/judge.md` on first startup and is kept separate from the selectable publishing prompts.
 
 ### Configure publishing channels
 

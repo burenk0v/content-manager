@@ -1,6 +1,7 @@
 import asyncio
 import difflib
 import logging
+import json
 import os
 import re
 import shutil
@@ -62,6 +63,8 @@ def load_prompt_presets():
     if not PROMPTS_DIR.is_dir():
         return presets
     for path in sorted(PROMPTS_DIR.glob("*.md")):
+        if path.stem == "judge":
+            continue
         try:
             raw = path.read_text(encoding="utf-8").strip()
         except OSError:
@@ -1300,23 +1303,81 @@ async def open_saved_draft(callback, bot: Bot):
     await callback.answer()
 
 
-async def deliver_generated_post(message, post_id, content, topic, edit=False):
+async def deliver_generated_post(message, post_id, content, topic, edit=False, warning=None):
     b = InlineKeyboardBuilder()
     b.button(text="📢 Publish", callback_data=f"pub:{post_id}")
     b.button(text="🔄 Regenerate", callback_data=f"regen:{post_id}")
     b.button(text="❌ Cancel", callback_data=f"draft:cancel:{post_id}")
     b.adjust(2, 1)
     rendered = markdown_to_telegram_html(content)
+    if warning:
+        rendered = "⚠️ " + warning + "\n\n" + rendered
     sent = (
-        await message.edit_text(
-            rendered, reply_markup=b.as_markup(), parse_mode=ParseMode.HTML
-        )
-        if edit
-        else await message.answer(
-            rendered, reply_markup=b.as_markup(), parse_mode=ParseMode.HTML
-        )
+        await message.edit_text(rendered, reply_markup=b.as_markup(), parse_mode=ParseMode.HTML)
+        if edit else await message.answer(rendered, reply_markup=b.as_markup(), parse_mode=ParseMode.HTML)
     )
     P.update({"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id}, doc_ids=[post_id])
+
+
+def load_judge_prompt():
+    path = PROMPTS_DIR / "judge.md"
+    if not path.is_file():
+        path = BUNDLED_PROMPTS_DIR / "judge.md"
+    if not path.is_file():
+        raise FileNotFoundError("The bundled Judge system prompt (prompts/judge.md) is missing.")
+    prompt = path.read_text(encoding="utf-8").strip()
+    if not prompt:
+        raise ValueError("The Judge system prompt is empty.")
+    return prompt
+
+
+def parse_judge_response(raw):
+    value = (raw or "").strip()
+    if value.startswith(chr(96) * 3):
+        value = re.sub(r"^" + chr(96) + r"{3}(?:json)?\s*", "", value, flags=re.I)
+        value = re.sub(r"\s*" + chr(96) + r"{3}$", "", value)
+    start = value.find("{")
+    end = value.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("Judge returned invalid JSON.")
+    result = json.loads(value[start:end + 1])
+    verdict = result.get("verdict")
+    if verdict not in {"PASS", "REJECT"}:
+        raise ValueError("Judge returned an unknown verdict.")
+    score = result.get("score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 100:
+        raise ValueError("Judge returned an invalid score.")
+    if not isinstance(result.get("issues", []), list):
+        raise ValueError("Judge returned an invalid issues list.")
+    feedback = result.get("feedback", "")
+    if not isinstance(feedback, str):
+        feedback = str(feedback)
+    feedback = feedback.strip()
+    if verdict == "REJECT" and not feedback:
+        feedback = "\n".join(
+            str(item.get("suggestion") or item.get("description") or "")
+            for item in result.get("issues", []) if isinstance(item, dict)
+        ).strip()
+    if verdict == "REJECT" and not feedback:
+        raise ValueError("Judge rejected the content without actionable feedback.")
+    result["feedback"] = feedback
+    return result
+
+
+async def judge_generated_content(post, content, previous_feedback=None):
+    platform = "LinkedIn" if post.get("prompt_id") == "linkedin" else "Telegram"
+    user_prompt = (
+        "Evaluate the generated content using the supplied review criteria.\n\n"
+        "ORIGINAL SYSTEM PROMPT:\n" + post.get("system_message", "") +
+        "\n\nTOPIC / USER REQUEST:\n" + post.get("topic", "") +
+        "\n\nADDITIONAL CONTEXT:\n" + str(post.get("additional_context", "") or "(none)") +
+        "\n\nTARGET PLATFORM:\n" + platform +
+        "\n\nGENERATED CONTENT:\n" + content +
+        "\n\nPREVIOUS REVIEW FEEDBACK:\n" + str(previous_feedback or "(none)")
+    )
+    raw = await request_llm(user_prompt, max_tokens=1200, system_message=load_judge_prompt())
+    return parse_judge_response(raw)
+
 
 async def generate_post_for_record(message, post_id, edit=False):
     post = P.get(doc_id=post_id)
@@ -1326,38 +1387,81 @@ async def generate_post_for_record(message, post_id, edit=False):
     attempts = list(post.get("attempts", []))
     if post.get("content") and (not attempts or attempts[-1] != post["content"]):
         attempts.append(post["content"])
-    target_platform = "LinkedIn" if post.get("prompt_id") == "linkedin" else "Telegram"
-    format_instruction = (
-        "Use plain text suitable for LinkedIn. Do not use Markdown formatting."
-        if target_platform == "LinkedIn"
-        else "Use valid Telegram Markdown."
+    platform = "LinkedIn" if post.get("prompt_id") == "linkedin" else "Telegram"
+    formatting = "Use plain text suitable for LinkedIn. Do not use Markdown formatting." if platform == "LinkedIn" else "Use valid Telegram Markdown."
+    base_prompt = (
+        "Create exactly one ready-to-publish " + platform + " post about this topic: "
+        + post["topic"] + ". Follow all System Message requirements. Return only the single post, "
+        "without alternatives, explanations, or introductory text. " + formatting
     )
-    prompt = (
-        "Create exactly one ready-to-publish " + target_platform + " post about this topic: "
-        + post["topic"]
-        + ". Follow all System Message requirements. Return only the single post, "
-        "without alternatives, explanations, or introductory text. " + format_instruction
-    )
-    if attempts:
-        previous = "\n\n".join(
-            f"Previous attempt {index + 1}:\n{attempt}"
-            for index, attempt in enumerate(attempts[-5:])
-        )
-        prompt += (
-            "\n\nIMPORTANT: The following are previous drafts for this same topic. "
-            "Do not repeat them, paraphrase them, or reuse their structure and wording. "
-            "Create a materially different post while still following the System Message.\n\n"
-            + previous
-        )
-    P.update({"attempts": attempts, "status": "generating"}, doc_ids=[post_id])
-    content = await request_llm(
-        prompt, max_tokens=1024, system_message=post.get("system_message", get("system_message"))
-    )
-    if not content:
-        raise ValueError("⚠️ The model returned an empty response.")
-    P.update({"content": content, "status": "draft"}, doc_ids=[post_id])
-    await deliver_generated_post(message, post_id, content, post["topic"], edit=edit)
+    feedback_history = list(post.get("judge_feedback_history", []))
+    regenerations = 0
+    max_regenerations = 5
+    review_history = list(post.get("judge_review_history", []))
+    P.update({"attempts": attempts, "judge_regenerations": 0, "judge_feedback_history": feedback_history,
+              "judge_status": "generating", "status": "generating"}, doc_ids=[post_id])
 
+    for generation in range(max_regenerations + 1):
+        prompt = base_prompt
+        if attempts:
+            previous = "\n\n".join(
+                "Previous attempt " + str(i + 1) + ":\n" + value
+                for i, value in enumerate(attempts[-6:])
+            )
+            prompt += (
+                "\n\nDo not repeat, paraphrase, or reuse the structure of these previous drafts. "
+                "Create a materially improved version while preserving correct material:\n\n" + previous
+            )
+        if feedback_history:
+            prompt += (
+                "\n\nMANDATORY JUDGE FEEDBACK. Address every point in the next draft:\n"
+                + "\n".join(str(i + 1) + ". " + item for i, item in enumerate(feedback_history))
+            )
+        P.update({"status": "generating", "judge_regenerations": regenerations}, doc_ids=[post_id])
+        content = await request_llm(
+            prompt, max_tokens=1024,
+            system_message=post.get("system_message", get("system_message"))
+        )
+        if not content:
+            raise ValueError("The model returned an empty response.")
+        attempts.append(content)
+        P.update({"content": content, "attempts": attempts, "status": "judging"}, doc_ids=[post_id])
+        review = await judge_generated_content(post, content, feedback_history)
+        review_history.append({
+            "generation": generation + 1, "verdict": review["verdict"],
+            "score": review["score"], "summary": review.get("summary", ""),
+            "issues": review.get("issues", [])
+        })
+        if review["verdict"] == "PASS":
+            P.update({
+                "content": content, "attempts": attempts, "status": "draft",
+                "judge_status": "passed", "judge_score": review["score"],
+                "judge_regenerations": regenerations,
+                "judge_feedback_history": feedback_history,
+                "judge_review_history": review_history
+            }, doc_ids=[post_id])
+            await deliver_generated_post(message, post_id, content, post["topic"], edit=edit)
+            return
+        feedback_history.append(review["feedback"])
+        if regenerations >= max_regenerations:
+            break
+        regenerations += 1
+        P.update({
+            "content": content, "attempts": attempts, "status": "generating",
+            "judge_status": "rejected", "judge_score": review["score"],
+            "judge_regenerations": regenerations,
+            "judge_feedback_history": feedback_history,
+            "judge_review_history": review_history
+        }, doc_ids=[post_id])
+
+    final_content = attempts[-1]
+    warning = "The Judge could not approve this draft after 5 automatic regenerations. Please review it carefully before publishing."
+    P.update({
+        "content": final_content, "attempts": attempts, "status": "draft",
+        "judge_status": "exhausted", "judge_regenerations": max_regenerations,
+        "judge_feedback_history": feedback_history, "judge_review_history": review_history
+    }, doc_ids=[post_id])
+    await deliver_generated_post(message, post_id, final_content, post["topic"], edit=edit, warning=warning)
 
 async def generate_automatic_post(message, post_id, edit=True):
     post = P.get(doc_id=post_id)
@@ -1676,9 +1780,10 @@ async def regenerate_post(callback):
     if not post or post.get("status") == "published":
         await callback.answer("⚠️ This draft cannot be regenerated.", show_alert=True)
         return
-    if post.get("status") == "generating":
-        await callback.answer("⏳ Generation is already in progress.", show_alert=True)
+    if post.get("status") in {"generating", "judging"}:
+        await callback.answer("⏳ Generation or review is already in progress.", show_alert=True)
         return
+    P.update({"judge_regenerations": 0, "judge_feedback_history": [], "judge_review_history": [], "judge_status": "pending"}, doc_ids=[post_id])
     await callback.answer("🔄 Regenerating…")
     try:
         if post.get("automatic_topic") and not post.get("topic"):
