@@ -1292,7 +1292,8 @@ async def open_saved_draft(callback, bot: Bot):
         "drafts_menu_chat_id": callback.message.chat.id,
         "drafts_menu_message_id": callback.message.message_id,
         "drafts_menu_page": menu_page,
-    }, doc_ids=[post_id])    await callback.answer()
+    }, doc_ids=[post_id])
+    await callback.answer()
 
 
 async def send_draft_preview(message, post_id, content, topic, keyboard, warning=None, old_preview=None, edit=False):
