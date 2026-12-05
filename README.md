@@ -11,6 +11,7 @@ There is no web UI, HTTP API, Docker, PostgreSQL, or external database.
 - Automatically compare generated topics with the full published-topic history across all configured channels. Near-duplicates (similarity score of 90% or higher) are rejected; automatic topic selection retries up to five times.
 - For manually supplied topics, show a duplicate warning and let you decide whether to continue.
 - Review generated drafts and **Publish**, **Regenerate**, or **Cancel** them.
+- Deliver long drafts as a `.md` attachment with the original Markdown formatting when they exceed Telegram's message limit.
 - Automatically review every generated draft with a separate AI Judge before showing it. Rejected drafts are regenerated with actionable feedback, up to five automatic retries; if all retries fail, the last draft is shown with a warning.
 - Select the destination channel at publishing time.
 - Browse saved drafts and published-topic history from the main menu.
