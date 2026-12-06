@@ -31,3 +31,9 @@ def next_run_at(frequency, run_time, weekday=None, now=None):
             candidate += timedelta(days=7)
         return candidate
     raise ValueError("Schedule frequency must be daily or weekly.")
+
+
+
+def judge_approved_for_auto_publish(post):
+    """Return whether a generated post passed the AI Judge."""
+    return bool(post) and post.get("judge_status") == "passed"

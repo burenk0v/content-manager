@@ -29,7 +29,7 @@ from openai import AsyncOpenAI
 from anthropic import AsyncAnthropic
 from tinydb import TinyDB, Query
 from linkedin_formatting import linkedin_plain_text
-from scheduling import next_run_at, WEEKDAYS
+from scheduling import next_run_at, WEEKDAYS, judge_approved_for_auto_publish
 
 logging.basicConfig(level=logging.INFO)
 BOT_TOKEN = os.environ["BOT_TOKEN"]
@@ -2578,6 +2578,11 @@ async def publish_scheduled_post(bot, post_id, schedule, status_message):
     channel = schedule.get("channel") or {}
     if not post or not post.get("content") or not channel:
         raise ValueError("The scheduled draft or destination channel is missing.")
+    if not judge_approved_for_auto_publish(post):
+        raise ValueError(
+            "The AI Judge did not approve this draft. It was saved in Drafts for manual review "
+            "and was not published automatically."
+        )
     if channel.get("platform") == "linkedin":
         result_id = await publish_to_linkedin(channel, post["content"])
         published_id = result_id or "published"
