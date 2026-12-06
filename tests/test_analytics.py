@@ -19,7 +19,7 @@ class AnalyticsTests(unittest.TestCase):
             {"event_type": "judge_review", "verdict": "REJECT", "score": 4, "reasons": ["factual accuracy"]},
         ]
         result = summarize(events)
-        self.assertEqual(result["judge_reject"], 1)
+        self.assertEqual(result["judge_reject"], 2)
         self.assertEqual(result["judge_pass"], 1)
         self.assertEqual(result["judge_rewrite_runs"], 2)
         self.assertEqual(result["judge_exhausted"], 1)
