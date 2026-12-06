@@ -1942,15 +1942,15 @@ def linkedin_plain_text(markdown):
     markers followed by whitespace; a hashtag such as #Python is content.
     """
     value = re.sub(
-        r"(?m)^\s{0,3}\x60{3}[a-zA-Z0-9_-]*\s*$|^\s{0,3}\x60{3}\s*$",
+        r"(?m)^[ \t]{0,3}\x60{3}[a-zA-Z0-9_-]*[ \t]*$",
         "",
         markdown,
     )
     value = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1 (\2)", value)
-    value = re.sub(r"(?m)^\s{0,3}#{1,6}[ \t]+", "", value)
-    value = re.sub(r"(?m)^\s*[-*+]\s+", "• ", value)
-    value = re.sub(r"(?m)^\s*>\s?", "", value)
-    value = re.sub(r"(?m)^\s*[-*_]{3,}\s*$", "", value)
+    value = re.sub(r"(?m)^[ \t]{0,3}#{1,6}[ \t]+", "", value)
+    value = re.sub(r"(?m)^[ \t]*[-*+][ \t]+", "• ", value)
+    value = re.sub(r"(?m)^[ \t]*>[ \t]?", "", value)
+    value = re.sub(r"(?m)^[ \t]*[-*_]{3,}[ \t]*$", "", value)
     value = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2), value)
     value = re.sub(r"(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)", r"\1", value)
     value = re.sub(r"(?<!_)_(?!\s)(.+?)(?<!\s)_(?!_)", r"\1", value)
