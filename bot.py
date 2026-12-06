@@ -2654,6 +2654,7 @@ async def schedule_worker(bot):
                     "last_started_at": now.isoformat(),
                     "last_error": "",
                 }, doc_ids=[schedule_id])
+                post_id = None
                 try:
                     status = await bot.send_message(
                         schedule["created_in_chat_id"],
@@ -2676,6 +2677,13 @@ async def schedule_worker(bot):
                     await publish_scheduled_post(bot, post_id, schedule, status)
                 except Exception as error:
                     logging.exception("Scheduled publication %s failed", schedule_id)
+                    if post_id is not None:
+                        failed_post = P.get(doc_id=post_id)
+                        if failed_post:
+                            P.update(
+                                {"status": "draft" if failed_post.get("content") else "failed"},
+                                doc_ids=[post_id],
+                            )
                     R.update({
                         "last_error": str(error)[:1000],
                         "last_failed_at": datetime.now().astimezone().isoformat(),
