@@ -29,6 +29,7 @@ from openai import AsyncOpenAI
 from anthropic import AsyncAnthropic
 from tinydb import TinyDB, Query
 from linkedin_formatting import linkedin_plain_text
+from scheduling import next_run_at, WEEKDAYS
 
 logging.basicConfig(level=logging.INFO)
 BOT_TOKEN = os.environ["BOT_TOKEN"]
@@ -59,6 +60,7 @@ if BUNDLED_PROMPTS_DIR.is_dir():
                 logging.exception("Could not check the installed Snake & Gopher prompt")
 DB = TinyDB(DATA / "db.json", ensure_ascii=False)
 S, T, P, C, H, Q = (DB.table("settings"), DB.table("topics"), DB.table("posts"), DB.table("channels"), DB.table("published_topics"), Query())
+R = DB.table("schedules")
 
 def load_prompt_presets():
     presets = []
@@ -227,6 +229,7 @@ class Form(StatesGroup):
     linkedin_setting = State()
     linkedin_callback = State()
     linkedin_org_id = State()
+    schedule_time = State()
 
 
 MODEL_CACHE = []
@@ -240,6 +243,7 @@ def main_kb():
     b.button(text="✨ Generate", callback_data="generate:auto")
     b.button(text="📚 Published Topics", callback_data="published:list:0")
     b.button(text="📝 Drafts", callback_data="drafts:list:0")
+    b.button(text="🗓️ Schedules", callback_data="schedules:list")
     b.button(text="⚙️ Settings", callback_data="settings")
     b.adjust(1)
     return b.as_markup()
@@ -262,6 +266,7 @@ async def settings_text(extra=None):
         "🤖 Model: " + escape_md(get("model") or "not set"),
         "📄 Prompts: " + str(len(load_prompt_presets())),
         "📢 Publishing channels: " + str(len(C)),
+        "🗓️ Schedules: " + str(len(R)),
         "🔗 LinkedIn: " + ("credentials configured" if get("linkedin_client_id") and get("linkedin_client_secret") and get("linkedin_redirect_uri") else "not configured"),
     ]
     if extra:
@@ -1429,7 +1434,12 @@ async def generate_post_for_record(message, post_id, edit=False):
     if post.get("content") and (not attempts or attempts[-1] != post["content"]):
         attempts.append(post["content"])
     platform = "LinkedIn" if post.get("prompt_id") == "linkedin" else "Telegram"
-    formatting = "Use plain text suitable for LinkedIn. Do not use Markdown formatting." if platform == "LinkedIn" else "Use valid Telegram Markdown."
+    formatting = (
+        "Use Markdown formatting for headings, selective **bold** and *italic* emphasis, "
+        "lists, links, and code where useful. Keep code and technical identifiers in normal text. "
+        "The LinkedIn publisher converts supported Markdown emphasis to Unicode styling."
+        if platform == "LinkedIn" else "Use valid Telegram Markdown."
+    )
     base_prompt = (
         "Create exactly one ready-to-publish " + platform + " post about this topic: "
         + post["topic"] + ". Follow all System Message requirements. Return only the single post, "
@@ -2276,12 +2286,436 @@ async def linkedin_company_save(message, state: FSMContext):
     await message.answer("✅ LinkedIn Company Page added to Published Channels.", reply_markup=linkedin_settings_keyboard())
 
 
+
+def schedules_keyboard():
+    keyboard = InlineKeyboardBuilder()
+    keyboard.button(text="➕ New Schedule", callback_data="schedules:new")
+    for item in sorted(R.all(), key=lambda row: (row.get("run_time", ""), row.get("frequency", ""))):
+        status = "🟢" if item.get("enabled") else "⏸️"
+        label = f"{status} {item.get('run_time', '--:--')} · {item.get('channel_name', 'Unknown')}"
+        keyboard.button(text=label[:60], callback_data=f"schedules:view:{item.doc_id}")
+    keyboard.button(text="🏠 Main Menu", callback_data="home")
+    keyboard.adjust(1)
+    return keyboard.as_markup()
+
+
+def schedule_details(schedule):
+    frequency = "Daily" if schedule.get("frequency") == "daily" else (
+        "Weekly · " + WEEKDAYS[int(schedule.get("weekday", 0))]
+    )
+    return (
+        "🗓️ *Publication Schedule*\n\n"
+        f"Status: {'Enabled' if schedule.get('enabled') else 'Paused'}\n"
+        f"Frequency: {frequency}\n"
+        f"Time: {schedule.get('run_time', '--:--')} (server local time)\n"
+        f"Channel: {schedule.get('channel_name', 'Unknown')}\n"
+        f"System Message: {schedule.get('prompt_title', 'Unknown')}\n"
+        f"Next run: {schedule.get('next_run', 'not scheduled')}"
+    )
+
+
+def schedule_item_keyboard(schedule_id, enabled):
+    keyboard = InlineKeyboardBuilder()
+    keyboard.button(
+        text="⏸️ Disable" if enabled else "▶️ Enable",
+        callback_data=f"schedules:toggle:{schedule_id}",
+    )
+    keyboard.button(text="🗑️ Delete", callback_data=f"schedules:delete:{schedule_id}")
+    keyboard.button(text="⬅️ Back to Schedules", callback_data="schedules:list")
+    keyboard.adjust(1)
+    return keyboard.as_markup()
+
+
+async def ask_schedule_time(callback, schedule_id, state):
+    await state.set_state(Form.schedule_time)
+    await state.update_data(
+        schedule_id=schedule_id,
+        menu_message_id=callback.message.message_id,
+        menu_chat_id=callback.message.chat.id,
+    )
+    keyboard = InlineKeyboardBuilder()
+    keyboard.button(text="❌ Cancel", callback_data=f"schedules:cancel:{schedule_id}")
+    await callback.message.edit_text(
+        "🕒 Send the publication time in 24-hour HH:MM format.\n"
+        "The time is interpreted in the server's local timezone "
+        f"({datetime.now().astimezone().tzname() or 'local time'}).",
+        reply_markup=keyboard.as_markup(),
+        parse_mode=None,
+    )
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "schedules:list")
+async def list_schedules(callback, state: FSMContext):
+    await state.clear()
+    intro = (
+        "🗓️ *Publication Schedules*\n\n"
+        "Create automatic daily or weekly publications. Scheduled times use the server's local timezone."
+    )
+    if not R.all():
+        intro += "\n\nNo schedules configured yet."
+    await callback.message.edit_text(intro, reply_markup=schedules_keyboard(), parse_mode=None)
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "schedules:new")
+async def new_schedule(callback, state: FSMContext):
+    await state.clear()
+    if not C:
+        await callback.answer("Add a publishing channel in Settings first.", show_alert=True)
+        return
+    if not load_prompt_presets():
+        await callback.answer("Create a System Message first.", show_alert=True)
+        return
+    schedule_id = R.insert({
+        "enabled": False,
+        "created_in_chat_id": callback.message.chat.id,
+        "frequency": "",
+        "run_time": "",
+        "weekday": None,
+    })
+    keyboard = InlineKeyboardBuilder()
+    keyboard.button(text="Every day", callback_data=f"schedules:frequency:{schedule_id}:daily")
+    keyboard.button(text="Every week", callback_data=f"schedules:frequency:{schedule_id}:weekly")
+    keyboard.button(text="❌ Cancel", callback_data=f"schedules:cancel:{schedule_id}")
+    keyboard.adjust(1)
+    await callback.message.edit_text(
+        "🗓️ New schedule\n\nChoose the publication frequency:",
+        reply_markup=keyboard.as_markup(),
+        parse_mode=None,
+    )
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("schedules:frequency:"))
+async def schedule_frequency(callback, state: FSMContext):
+    _, _, raw_id, frequency = callback.data.split(":")
+    schedule_id = int(raw_id)
+    schedule = R.get(doc_id=schedule_id)
+    if not schedule or frequency not in {"daily", "weekly"}:
+        await callback.answer("Schedule not found.", show_alert=True)
+        return
+    R.update({"frequency": frequency}, doc_ids=[schedule_id])
+    if frequency == "weekly":
+        keyboard = InlineKeyboardBuilder()
+        for index, day in enumerate(WEEKDAYS):
+            keyboard.button(text=day, callback_data=f"schedules:weekday:{schedule_id}:{index}")
+        keyboard.button(text="❌ Cancel", callback_data=f"schedules:cancel:{schedule_id}")
+        keyboard.adjust(2)
+        await callback.message.edit_text("Choose the day of the week:", reply_markup=keyboard.as_markup())
+        await callback.answer()
+        return
+    await ask_schedule_time(callback, schedule_id, state)
+
+
+@dp.callback_query(F.data.startswith("schedules:weekday:"))
+async def schedule_weekday(callback, state: FSMContext):
+    _, _, raw_id, raw_day = callback.data.split(":")
+    schedule_id, weekday = int(raw_id), int(raw_day)
+    schedule = R.get(doc_id=schedule_id)
+    if not schedule or not 0 <= weekday < 7:
+        await callback.answer("Schedule not found.", show_alert=True)
+        return
+    R.update({"weekday": weekday}, doc_ids=[schedule_id])
+    await ask_schedule_time(callback, schedule_id, state)
+
+
+@dp.message(Form.schedule_time)
+async def schedule_time_received(message, state: FSMContext, bot: Bot):
+    value = (message.text or "").strip()
+    if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
+        await message.answer("⚠️ Use 24-hour HH:MM format, for example 09:30.")
+        return
+    data = await state.get_data()
+    schedule_id = data.get("schedule_id")
+    schedule = R.get(doc_id=schedule_id) if schedule_id else None
+    if not schedule:
+        await state.clear()
+        await message.answer("⚠️ Schedule setup expired. Please start again.")
+        return
+    R.update({"run_time": value}, doc_ids=[schedule_id])
+    keyboard = InlineKeyboardBuilder()
+    for channel in C.all():
+        keyboard.button(
+            text="📢 " + channel.get("name", "Channel")[:55],
+            callback_data=f"schedules:channel:{schedule_id}:{channel.doc_id}",
+        )
+    keyboard.button(text="❌ Cancel", callback_data=f"schedules:cancel:{schedule_id}")
+    keyboard.adjust(1)
+    try:
+        await bot.delete_message(message.chat.id, message.message_id)
+    except Exception:
+        pass
+    await bot.edit_message_text(
+        "📢 Choose the destination channel:",
+        chat_id=data["menu_chat_id"],
+        message_id=data["menu_message_id"],
+        reply_markup=keyboard.as_markup(),
+        parse_mode=None,
+    )
+    await state.clear()
+
+
+@dp.callback_query(F.data.startswith("schedules:channel:"))
+async def schedule_channel(callback):
+    _, _, raw_id, raw_channel = callback.data.split(":")
+    schedule_id, channel_doc_id = int(raw_id), int(raw_channel)
+    schedule, channel = R.get(doc_id=schedule_id), C.get(doc_id=channel_doc_id)
+    if not schedule or not channel:
+        await callback.answer("Schedule or channel not found.", show_alert=True)
+        return
+    R.update({
+        "channel_doc_id": channel_doc_id,
+        "channel_name": channel.get("name", "Channel"),
+        "channel": dict(channel),
+    }, doc_ids=[schedule_id])
+    keyboard = InlineKeyboardBuilder()
+    for index, preset in enumerate(load_prompt_presets()):
+        keyboard.button(
+            text="📄 " + preset["title"][:55],
+            callback_data=f"schedules:prompt:{schedule_id}:{index}",
+        )
+    keyboard.button(text="❌ Cancel", callback_data=f"schedules:cancel:{schedule_id}")
+    keyboard.adjust(1)
+    await callback.message.edit_text(
+        "📄 Choose the System Message for this schedule:",
+        reply_markup=keyboard.as_markup(),
+        parse_mode=None,
+    )
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("schedules:prompt:"))
+async def schedule_prompt(callback):
+    _, _, raw_id, raw_index = callback.data.split(":")
+    schedule_id, index = int(raw_id), int(raw_index)
+    schedule = R.get(doc_id=schedule_id)
+    presets = load_prompt_presets()
+    preset = presets[index] if 0 <= index < len(presets) else None
+    if not schedule or not preset:
+        await callback.answer("Schedule or System Message not found.", show_alert=True)
+        return
+    updated = dict(schedule)
+    updated.update({
+        "prompt_id": preset["id"],
+        "prompt_title": preset["title"],
+        "system_message": preset["content"],
+        "enabled": True,
+    })
+    updated["next_run"] = next_run_at(
+        updated["frequency"], updated["run_time"], updated.get("weekday")
+    ).isoformat()
+    R.update(updated, doc_ids=[schedule_id])
+    await callback.message.edit_text(
+        "✅ Schedule created and enabled.\n\n" + schedule_details(R.get(doc_id=schedule_id)),
+        reply_markup=schedule_item_keyboard(schedule_id, True),
+        parse_mode=None,
+    )
+    await callback.answer("Schedule saved.")
+
+
+@dp.callback_query(F.data.startswith("schedules:view:"))
+async def view_schedule(callback):
+    schedule_id = int(callback.data.rsplit(":", 1)[1])
+    schedule = R.get(doc_id=schedule_id)
+    if not schedule:
+        await callback.answer("Schedule not found.", show_alert=True)
+        return
+    await callback.message.edit_text(
+        schedule_details(schedule),
+        reply_markup=schedule_item_keyboard(schedule_id, schedule.get("enabled", False)),
+        parse_mode=None,
+    )
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("schedules:toggle:"))
+async def toggle_schedule(callback):
+    schedule_id = int(callback.data.rsplit(":", 1)[1])
+    schedule = R.get(doc_id=schedule_id)
+    if not schedule:
+        await callback.answer("Schedule not found.", show_alert=True)
+        return
+    enabled = not schedule.get("enabled", False)
+    updates = {"enabled": enabled}
+    if enabled:
+        updates["next_run"] = next_run_at(
+            schedule["frequency"], schedule["run_time"], schedule.get("weekday")
+        ).isoformat()
+    R.update(updates, doc_ids=[schedule_id])
+    updated = R.get(doc_id=schedule_id)
+    await callback.message.edit_text(
+        schedule_details(updated),
+        reply_markup=schedule_item_keyboard(schedule_id, enabled),
+        parse_mode=None,
+    )
+    await callback.answer("Schedule enabled." if enabled else "Schedule paused.")
+
+
+@dp.callback_query(F.data.startswith("schedules:delete:"))
+async def delete_schedule(callback):
+    schedule_id = int(callback.data.rsplit(":", 1)[1])
+    R.remove(doc_ids=[schedule_id])
+    await callback.message.edit_text(
+        "🗑️ Schedule deleted.", reply_markup=schedules_keyboard(), parse_mode=None
+    )
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("schedules:cancel:"))
+async def cancel_schedule_setup(callback, state: FSMContext):
+    schedule_id = int(callback.data.rsplit(":", 1)[1])
+    R.remove(doc_ids=[schedule_id])
+    await state.clear()
+    await callback.message.edit_text(
+        "❌ Schedule setup cancelled.", reply_markup=schedules_keyboard(), parse_mode=None
+    )
+    await callback.answer()
+
+
+async def publish_scheduled_post(bot, post_id, schedule, status_message):
+    post = P.get(doc_id=post_id)
+    channel = schedule.get("channel") or {}
+    if not post or not post.get("content") or not channel:
+        raise ValueError("The scheduled draft or destination channel is missing.")
+    if channel.get("platform") == "linkedin":
+        result_id = await publish_to_linkedin(channel, post["content"])
+        published_id = result_id or "published"
+        published_at = datetime.now(timezone.utc).isoformat()
+        history_channel_id = channel.get("chat_id", channel.get("author_urn", "linkedin"))
+    else:
+        sent = await bot.send_message(
+            channel["chat_id"],
+            markdown_to_telegram_html(post["content"]),
+            parse_mode=ParseMode.HTML,
+        )
+        published_id = sent.message_id
+        published_at = sent.date.isoformat()
+        history_channel_id = channel["chat_id"]
+    H.insert({
+        "topic": post["topic"],
+        "normalized_topic": normalize_topic(post["topic"]),
+        "content": post["content"],
+        "channel_id": history_channel_id,
+        "channel_name": channel.get("name", schedule.get("channel_name", "Channel")),
+        "published_message_id": published_id,
+        "published_at": published_at,
+        "schedule_id": post.get("schedule_id"),
+    })
+    R.update({
+        "last_topic": post["topic"],
+        "last_published_at": datetime.now().astimezone().isoformat(),
+        "last_error": "",
+    }, doc_ids=[schedule.doc_id])
+    P.remove(doc_ids=[post_id])
+    preview_chat_id = post.get("draft_chat_id")
+    preview_message_id = post.get("draft_message_id")
+    if preview_chat_id and preview_message_id:
+        try:
+            await bot.delete_message(chat_id=preview_chat_id, message_id=preview_message_id)
+        except Exception:
+            pass
+    try:
+        await bot.delete_message(
+            chat_id=status_message.chat.id, message_id=status_message.message_id
+        )
+    except Exception:
+        pass
+    await bot.send_message(
+        schedule["created_in_chat_id"],
+        "✅ Scheduled post published to " + channel.get("name", "the selected channel")
+        + "\nTopic: " + post["topic"],
+        parse_mode=None,
+    )
+
+
+async def schedule_worker(bot):
+    while True:
+        try:
+            now = datetime.now().astimezone()
+            for schedule in R.all():
+                if not schedule.get("enabled") or not schedule.get("next_run"):
+                    continue
+                try:
+                    due = datetime.fromisoformat(schedule["next_run"])
+                except (TypeError, ValueError):
+                    logging.exception("Invalid next_run for schedule %s", schedule.doc_id)
+                    continue
+                if due.tzinfo is None:
+                    due = due.replace(tzinfo=now.tzinfo)
+                if due > now:
+                    continue
+                schedule_id = schedule.doc_id
+                next_run = next_run_at(
+                    schedule["frequency"], schedule["run_time"], schedule.get("weekday"), now=now
+                ).isoformat()
+                R.update({
+                    "next_run": next_run,
+                    "last_started_at": now.isoformat(),
+                    "last_error": "",
+                }, doc_ids=[schedule_id])
+                post_id = None
+                try:
+                    status = await bot.send_message(
+                        schedule["created_in_chat_id"],
+                        "⏰ Scheduled publication started. Choosing a unique topic…",
+                        parse_mode=None,
+                    )
+                    post_id = P.insert({
+                        "topic": "",
+                        "content": "",
+                        "status": "generating",
+                        "automatic_topic": True,
+                        "system_message": schedule["system_message"],
+                        "prompt_id": schedule["prompt_id"],
+                        "prompt_title": schedule["prompt_title"],
+                        "schedule_id": schedule_id,
+                        "draft_chat_id": status.chat.id,
+                        "draft_message_id": status.message_id,
+                    })
+                    await generate_automatic_post(status, post_id, edit=True)
+                    await publish_scheduled_post(bot, post_id, schedule, status)
+                except Exception as error:
+                    logging.exception("Scheduled publication %s failed", schedule_id)
+                    if post_id is not None:
+                        failed_post = P.get(doc_id=post_id)
+                        if failed_post:
+                            P.update(
+                                {"status": "draft" if failed_post.get("content") else "failed"},
+                                doc_ids=[post_id],
+                            )
+                    R.update({
+                        "last_error": str(error)[:1000],
+                        "last_failed_at": datetime.now().astimezone().isoformat(),
+                    }, doc_ids=[schedule_id])
+                    try:
+                        await bot.send_message(
+                            schedule["created_in_chat_id"],
+                            "❌ Scheduled publication failed: " + str(error)[:800],
+                            parse_mode=None,
+                        )
+                    except Exception:
+                        logging.exception("Could not notify about schedule failure")
+        except Exception:
+            logging.exception("Schedule worker iteration failed")
+        await asyncio.sleep(20)
+
+
+
 async def main():
     bot = Bot(
         BOT_TOKEN,
         default=DefaultBotProperties(parse_mode=ParseMode.MARKDOWN),
     )
-    await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    worker = asyncio.create_task(schedule_worker(bot))
+    try:
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    finally:
+        worker.cancel()
+        try:
+            await worker
+        except asyncio.CancelledError:
+            pass
 
 
 if __name__ == "__main__":

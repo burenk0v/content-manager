@@ -38,8 +38,9 @@ Create one thoughtful LinkedIn post from the supplied topic, news item, or sourc
 - Use Markdown bullet and numbered lists for grouped details. Use short paragraphs and blank lines for readability.
 - Use "→" for a consequence, recommendation, or takeaway when useful.
 - Do not use Markdown tables unless the topic genuinely requires tabular comparison.
-- Do not imitate bold or italic with decorative Unicode alphabets. Keep technical names, code identifiers, and URLs in their normal readable form.
-- The bot renders this Markdown in Telegram and converts it to readable plain text for LinkedIn. LinkedIn does not support Markdown styling through the publishing API, so preserve structure with paragraphs, standalone lead-in lines, bullets, arrows, and links rather than relying on bold or italic styling.
+- Use Markdown **bold** selectively for the central insight, important technical terms, and short lead-in labels. Use *italic* sparingly for secondary emphasis.
+- Keep technical names, code identifiers, and URLs in their normal readable form; never wrap code or identifiers in bold/italic merely for decoration.
+- The bot renders Markdown in Telegram and converts supported emphasis to Unicode bold/italic characters for LinkedIn. Write the source using Markdown rather than decorative Unicode alphabets.
 
 ## Suggested structure
 

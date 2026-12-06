@@ -15,6 +15,7 @@ There is no web UI, HTTP API, Docker, PostgreSQL, or external database.
 - Automatically review every generated draft with a separate AI Judge before showing it. Rejected drafts are regenerated with actionable feedback, up to five automatic retries; if all retries fail, the last draft is shown with a warning.
 - Select the destination channel at publishing time.
 - Browse saved drafts and published-topic history from the main menu.
+- Create daily or weekly automatic publication schedules with a selected time, destination channel, and saved System Message. Schedules can be paused, resumed, and deleted.
 - Manage the prompt library in **Settings → System Messages**: view, edit, create, and delete prompts.
 - Configure an OpenAI-compatible provider or Anthropic, including the API Base URL, token, and model. Load available models or enter a model ID manually.
 - Manage multiple publishing channels in **Settings → Publishing Channels**.
@@ -60,6 +61,12 @@ There are two ways to start:
 Review the draft and choose **📢 Publish**, **🔄 Regenerate**, or **❌ Cancel**. Publishing asks you to select one of the configured channels. A successful publication is added to the published-topic history and the temporary draft flow is cleaned up.
 
 The **📝 Drafts** menu lets you reopen saved drafts, including failed or unfinished generations. The **📚 Published Topics** menu shows publication history.
+
+### Schedule publications
+
+Open **🗓️ Schedules → New Schedule** and choose a daily or weekly frequency. For weekly schedules, select a weekday; then enter the time in 24-hour `HH:MM` format, choose a destination channel, and select a saved System Message. The schedule is enabled after creation and publishes automatically after generating and reviewing a unique topic/post. You can pause, resume, or delete a schedule from its details.
+
+Scheduled times use the **server's local timezone**. On a server configured for UTC, enter UTC times. The bot checks due schedules in the background and advances the next run before starting generation to avoid duplicate publications after restarts.
 
 ### AI content review
 
@@ -170,4 +177,4 @@ The application needs the **Share on LinkedIn** product and `w_member_social` pe
 
 The bot stores LinkedIn credentials, OAuth tokens, and token expiry metadata in TinyDB under `/var/lib/content-manager/db.json`. Keep the data directory private and backed up securely. LinkedIn access tokens expire; reconnect the relevant account from **Settings → LinkedIn Integration** when required. The bot does not run a separate web callback service: it validates the OAuth `state` value when you paste the redirected URL into the bot.
 
-The bundled `prompts/linkedin.md` prompt generates Markdown drafts that Telegram can display with full formatting. Before publishing to LinkedIn, the bot converts Markdown emphasis to Unicode bold/italic characters and preserves readable headings, bullets, code, links, and hashtags. LinkedIn's Posts API accepts plain text rather than Markdown, so Unicode styling is a visual approximation; use it selectively for headings and key emphasis.
+The bundled `prompts/linkedin.md` prompt generates Markdown drafts that Telegram can display with full formatting. The generation instruction explicitly requests Markdown for LinkedIn drafts; before publishing, the bot converts Markdown emphasis to Unicode bold/italic characters and preserves readable headings, bullets, code, links, and hashtags. LinkedIn's Posts API accepts plain text rather than Markdown, so Unicode styling is a visual approximation; use it selectively for headings and key emphasis.
