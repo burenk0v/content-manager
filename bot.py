@@ -30,6 +30,7 @@ from anthropic import AsyncAnthropic
 from tinydb import TinyDB, Query
 from linkedin_formatting import linkedin_plain_text
 from scheduling import next_run_at, WEEKDAYS, judge_approved_for_auto_publish
+from analytics import record_event, filtered_events, summarize
 
 logging.basicConfig(level=logging.INFO)
 BOT_TOKEN = os.environ["BOT_TOKEN"]
@@ -61,6 +62,7 @@ if BUNDLED_PROMPTS_DIR.is_dir():
 DB = TinyDB(DATA / "db.json", ensure_ascii=False)
 S, T, P, C, H, Q = (DB.table("settings"), DB.table("topics"), DB.table("posts"), DB.table("channels"), DB.table("published_topics"), Query())
 R = DB.table("schedules")
+A = DB.table("analytics_events")
 
 def load_prompt_presets():
     presets = []
@@ -244,6 +246,7 @@ def main_kb():
     b.button(text="📚 Published Topics", callback_data="published:list:0")
     b.button(text="📝 Drafts", callback_data="drafts:list:0")
     b.button(text="🗓️ Schedules", callback_data="schedules:list")
+    b.button(text="📊 Analytics", callback_data="analytics:30d")
     b.button(text="⚙️ Settings", callback_data="settings")
     b.adjust(1)
     return b.as_markup()
@@ -1079,6 +1082,53 @@ async def test_llm(callback):
     await callback.message.edit_text(await settings_text(result), reply_markup=settings_kb())
 
 
+
+def analytics_text(period="30d"):
+    stats = summarize(filtered_events(A.all(), period))
+    label = {"7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", "all": "All time"}.get(period, "Last 30 days")
+    score = "—" if stats["average_score"] is None else f'{stats["average_score"]:.1f}/10'
+    lines = [
+        f"📊 Analytics · {label}", "",
+        f'📢 Published: {stats["published"]} (Telegram {stats["telegram_published"]} · LinkedIn {stats["linkedin_published"]})',
+        f'🧠 Judge reviews: {stats["judge_reviews"]} (✅ {stats["judge_pass"]} · 🔄 {stats["judge_reject"]})',
+        f'♻️ Runs requiring rewrite: {stats["judge_rewrite_runs"]} ({stats["judge_rewrite_rate"]:.0f}%)',
+        f'🔁 Average regenerations: {stats["average_regenerations"]:.1f}',
+        f'⚠️ Judge exhausted retries: {stats["judge_exhausted"]}',
+        f'⭐ Average Judge score: {score}', "",
+        f'💡 Topics suggested: {stats["topics_suggested"]} (duplicates rejected: {stats["topics_duplicate"]})',
+        f'❌ Drafts cancelled: {stats["drafts_cancelled"]}',
+        f'🚫 Generation failures: {stats["generation_failures"]}',
+        f'🗓️ Schedule failures: {stats["schedule_failures"]}', "", "📍 By channel:",
+    ]
+    if stats["channels"]:
+        for name, platforms in stats["channels"].items():
+            total = sum(platforms.values())
+            details = " · ".join(f"{platform.title()}: {count}" for platform, count in sorted(platforms.items()))
+            lines.append(f"• {name}: {total} ({details})")
+    else:
+        lines.append("• No publications in this period.")
+    lines.extend(["", "ℹ️ Local metadata only. Collection starts after this update; historical data is not backfilled."])
+    return "\n".join(lines)
+
+
+def analytics_keyboard(period="30d"):
+    b = InlineKeyboardBuilder()
+    for value, label in (("7d", "7 days"), ("30d", "30 days"), ("90d", "90 days"), ("all", "All time")):
+        b.button(text=("✓ " if value == period else "") + label, callback_data=f"analytics:{value}")
+    b.button(text="🏠 Main Menu", callback_data="home")
+    b.adjust(2, 2, 1)
+    return b.as_markup()
+
+
+@dp.callback_query(F.data.startswith("analytics:"))
+async def show_analytics(callback):
+    period = callback.data.split(":", 1)[1]
+    if period not in {"7d", "30d", "90d", "all"}:
+        period = "30d"
+    await callback.message.edit_text(analytics_text(period), reply_markup=analytics_keyboard(period), parse_mode=None)
+    await callback.answer()
+
+
 def published_topics_page(page=0):
     entries = sorted(H.all(), key=lambda item: item.doc_id, reverse=True)
     page_size = 8
@@ -1451,6 +1501,7 @@ async def generate_post_for_record(message, post_id, edit=False):
     review_history = list(post.get("judge_review_history", []))
     P.update({"attempts": attempts, "judge_regenerations": 0, "judge_feedback_history": feedback_history,
               "judge_status": "generating", "status": "generating"}, doc_ids=[post_id])
+    record_event(A, "generation_started", post=post)
 
     for generation in range(max_regenerations + 1):
         prompt = base_prompt
@@ -1483,6 +1534,11 @@ async def generate_post_for_record(message, post_id, edit=False):
             "score": review["score"], "summary": review.get("summary", ""),
             "issues": review.get("issues", [])
         })
+        reasons = sorted({str(i.get("category") or i.get("type") or i.get("title"))[:80]
+                          for i in review.get("issues", []) if isinstance(i, dict)
+                          and (i.get("category") or i.get("type") or i.get("title"))})
+        record_event(A, "judge_review", post=post, verdict=review["verdict"],
+                     score=review["score"], generation=generation + 1, reasons=reasons)
         if review["verdict"] == "PASS":
             P.update({
                 "content": content, "attempts": attempts, "status": "draft",
@@ -1491,6 +1547,8 @@ async def generate_post_for_record(message, post_id, edit=False):
                 "judge_feedback_history": feedback_history,
                 "judge_review_history": review_history
             }, doc_ids=[post_id])
+            record_event(A, "generation_finished", post=post, judge_status="passed",
+                         regenerations=regenerations, final_score=review["score"])
             await deliver_generated_post(message, post_id, content, post["topic"], edit=edit)
             return
         feedback_history.append(review["feedback"])
@@ -1512,6 +1570,8 @@ async def generate_post_for_record(message, post_id, edit=False):
         "judge_status": "exhausted", "judge_regenerations": max_regenerations,
         "judge_feedback_history": feedback_history, "judge_review_history": review_history
     }, doc_ids=[post_id])
+    record_event(A, "generation_finished", post=post, judge_status="exhausted",
+                 regenerations=max_regenerations, final_score=review_history[-1].get("score") if review_history else None)
     await deliver_generated_post(message, post_id, final_content, post["topic"], edit=edit, warning=warning)
 
 async def generate_automatic_post(message, post_id, edit=True):
@@ -1550,6 +1610,7 @@ async def generate_automatic_post(message, post_id, edit=True):
         if not topic:
             raise ValueError("The model returned an empty topic.")
         duplicate = find_duplicate_topic(topic)
+        record_event(A, "topic_suggested", post=post, duplicate=bool(duplicate), attempt=attempt + 1)
         if not duplicate:
             P.update(
                 {"topic": topic, "status": "draft", "topic_attempts": attempt + 1},
@@ -1594,6 +1655,7 @@ async def continue_after_prompt_selection(callback, post_id, system_message, pro
             await generate_automatic_post(callback.message, post_id, edit=True)
         except Exception as error:
             logging.exception("Automatic topic generation failed")
+            record_event(A, "generation_failed", post=P.get(doc_id=post_id), error_type=type(error).__name__)
             P.update(
                 {
                     "status": "failed",
@@ -1773,6 +1835,7 @@ async def duplicate_decision(callback):
         await callback.answer("❌ Request not found.", show_alert=True)
         return
     if decision == "no":
+        record_event(A, "duplicate_topic_rejected", post=post)
         P.remove(doc_ids=[post_id])
         await callback.message.edit_text("❌ Request cancelled. Send a new topic when ready.", parse_mode=None)
         await callback.answer("❌ Cancelled.")
@@ -1783,6 +1846,7 @@ async def duplicate_decision(callback):
         await generate_post_for_record(callback.message, post_id, edit=True)
     except Exception as error:
         logging.exception("Confirmed duplicate generation failed")
+        record_event(A, "generation_failed", post=P.get(doc_id=post_id), error_type=type(error).__name__)
         P.update({"status": "failed"}, doc_ids=[post_id])
         await callback.message.answer("❌ Generation failed: " + escape_md(str(error)[:1000]))
 
@@ -1793,6 +1857,7 @@ async def cancel_draft(callback, bot: Bot):
     if not post:
         await callback.answer("⚠️ This draft has already been deleted.")
         return
+    record_event(A, "draft_cancelled", post=post)
     P.remove(doc_ids=[post_id])
     try:
         await bot.delete_message(
@@ -1848,6 +1913,7 @@ async def regenerate_post(callback):
             await generate_post_for_record(callback.message, post_id, edit=True)
     except Exception as error:
         logging.exception("Post regeneration failed")
+        record_event(A, "generation_failed", post=P.get(doc_id=post_id), error_type=type(error).__name__)
         P.update({"status": "failed"}, doc_ids=[post_id])
         await callback.message.answer("❌ Regeneration failed: " + escape_md(str(error)[:1000]))
 
@@ -1902,6 +1968,8 @@ async def publish_generated(callback, bot: Bot):
             published_at = sent.date.isoformat()
             history_channel_id = channel["chat_id"]
         H.insert({"topic": post["topic"], "normalized_topic": normalize_topic(post["topic"]), "content": post["content"], "channel_id": history_channel_id, "channel_name": channel["name"], "published_message_id": published_id, "published_at": published_at})
+        record_event(A, "published", post=post, channel_name=channel.get("name", "Channel"),
+                     platform=channel.get("platform", "telegram"), scheduled=False)
         # The publication is now safely stored in history; remove the transient draft.
         P.remove(doc_ids=[post_id])
 
@@ -2597,6 +2665,8 @@ async def publish_scheduled_post(bot, post_id, schedule, status_message):
         published_id = sent.message_id
         published_at = sent.date.isoformat()
         history_channel_id = channel["chat_id"]
+    record_event(A, "published", post=post, channel_name=channel.get("name", schedule.get("channel_name", "Channel")),
+                 platform=channel.get("platform", "telegram"), scheduled=True)
     H.insert({
         "topic": post["topic"],
         "normalized_topic": normalize_topic(post["topic"]),
@@ -2689,6 +2759,8 @@ async def schedule_worker(bot):
                                 {"status": "draft" if failed_post.get("content") else "failed"},
                                 doc_ids=[post_id],
                             )
+                    record_event(A, "schedule_failed", post=P.get(doc_id=post_id) if post_id is not None else {},
+                                 schedule_id=schedule_id, error_type=type(error).__name__)
                     R.update({
                         "last_error": str(error)[:1000],
                         "last_failed_at": datetime.now().astimezone().isoformat(),

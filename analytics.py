@@ -1,0 +1,80 @@
+"""Small, local analytics helpers for Content Manager events."""
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+
+
+def record_event(table, event_type, *, post=None, **fields):
+    """Append metadata-only telemetry. Never pass draft text, tokens, or message bodies."""
+    post = post or {}
+    event = {
+        "event_type": event_type,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "post_id": fields.pop("post_id", None),
+        "prompt_id": post.get("prompt_id") or fields.pop("prompt_id", None),
+        "prompt_title": post.get("prompt_title") or fields.pop("prompt_title", None),
+        "platform": fields.pop("platform", "linkedin" if post.get("prompt_id") == "linkedin" else "telegram"),
+        "channel_name": fields.pop("channel_name", post.get("channel_name")),
+    }
+    event.update(fields)
+    try:
+        table.insert(event)
+    except Exception:
+        import logging
+        logging.exception("Could not write analytics event %s", event_type)
+
+
+def filtered_events(events, period="30d", now=None):
+    if period == "all":
+        return list(events)
+    days = {"7d": 7, "30d": 30, "90d": 90}.get(period, 30)
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=days)
+    result = []
+    for event in events:
+        try:
+            created = datetime.fromisoformat(event.get("created_at", ""))
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            if created >= cutoff:
+                result.append(event)
+        except (TypeError, ValueError):
+            continue
+    return result
+
+
+def summarize(events):
+    counts = Counter(event.get("event_type") for event in events)
+    reviews = [e for e in events if e.get("event_type") == "judge_review"]
+    passes = sum(e.get("verdict") == "PASS" for e in reviews)
+    rejects = sum(e.get("verdict") == "REJECT" for e in reviews)
+    finished = [e for e in events if e.get("event_type") == "generation_finished"]
+    rewritten = sum(int(e.get("regenerations") or 0) > 0 for e in finished)
+    scores = []
+    for event in reviews:
+        try:
+            scores.append(float(event["score"]))
+        except (KeyError, TypeError, ValueError):
+            pass
+    channels = defaultdict(Counter)
+    for event in events:
+        if event.get("event_type") == "published":
+            channels[event.get("channel_name") or "Unknown channel"][event.get("platform") or "unknown"] += 1
+    topics = [e for e in events if e.get("event_type") == "topic_suggested"]
+    published = [e for e in events if e.get("event_type") == "published"]
+    return {
+        "published": len(published),
+        "telegram_published": sum(e.get("platform") == "telegram" for e in published),
+        "linkedin_published": sum(e.get("platform") == "linkedin" for e in published),
+        "judge_reviews": len(reviews), "judge_pass": passes, "judge_reject": rejects,
+        "judge_rewrite_runs": rewritten,
+        "judge_rewrite_rate": rewritten / len(finished) * 100 if finished else 0.0,
+        "average_regenerations": sum(int(e.get("regenerations") or 0) for e in finished) / len(finished) if finished else 0.0,
+        "judge_exhausted": sum(e.get("judge_status") == "exhausted" for e in finished),
+        "average_score": sum(scores) / len(scores) if scores else None,
+        "topics_suggested": len(topics),
+        "topics_duplicate": sum(bool(e.get("duplicate")) for e in topics),
+        "drafts_cancelled": counts["draft_cancelled"],
+        "generation_failures": counts["generation_failed"],
+        "schedule_failures": counts["schedule_failed"],
+        "channels": {name: dict(values) for name, values in sorted(channels.items())},
+    }
