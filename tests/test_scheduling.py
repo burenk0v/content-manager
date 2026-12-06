@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from scheduling import next_run_at
+from scheduling import next_run_at, judge_approved_for_auto_publish
 
 
 class ScheduleCalculationTests(unittest.TestCase):
@@ -24,6 +24,13 @@ class ScheduleCalculationTests(unittest.TestCase):
         now = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
         self.assertEqual(next_run_at("weekly", "09:30", 0, now),
                          datetime(2026, 12, 14, 9, 30, tzinfo=timezone.utc))
+
+    def test_only_judge_approved_posts_can_be_auto_published(self):
+        self.assertTrue(judge_approved_for_auto_publish({"judge_status": "passed"}))
+        self.assertFalse(judge_approved_for_auto_publish({"judge_status": "exhausted"}))
+        self.assertFalse(judge_approved_for_auto_publish({"judge_status": "rejected"}))
+        self.assertFalse(judge_approved_for_auto_publish({"status": "draft"}))
+        self.assertFalse(judge_approved_for_auto_publish(None))
 
     def test_invalid_schedule_is_rejected(self):
         with self.assertRaises(ValueError):
