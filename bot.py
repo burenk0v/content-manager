@@ -267,7 +267,7 @@ async def settings_text(extra=None):
         "📄 Prompts: " + str(len(load_prompt_presets())),
         "📢 Publishing channels: " + str(len(C)),
         "🗓️ Schedules: " + str(len(R)),
-        "🔗 LinkedIn:  ("credentials configured" if get("linkedin_client_id") and get("linkedin_client_secret") and get("linkedin_redirect_uri") else "not configured"),
+        "🔗 LinkedIn: " + ("credentials configured" if get("linkedin_client_id") and get("linkedin_client_secret") and get("linkedin_redirect_uri") else "not configured"),
     ]
     if extra:
         lines.extend(["", escape_md(extra)])
