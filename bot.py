@@ -2470,10 +2470,10 @@ async def schedule_channel(callback):
         "channel": dict(channel),
     }, doc_ids=[schedule_id])
     keyboard = InlineKeyboardBuilder()
-    for preset in load_prompt_presets():
+    for index, preset in enumerate(load_prompt_presets()):
         keyboard.button(
             text="📄 " + preset["title"][:55],
-            callback_data=f"schedules:prompt:{schedule_id}:{preset['id']}",
+            callback_data=f"schedules:prompt:{schedule_id}:{index}",
         )
     keyboard.button(text="❌ Cancel", callback_data=f"schedules:cancel:{schedule_id}")
     keyboard.adjust(1)
@@ -2487,10 +2487,11 @@ async def schedule_channel(callback):
 
 @dp.callback_query(F.data.startswith("schedules:prompt:"))
 async def schedule_prompt(callback):
-    _, _, raw_id, prompt_id = callback.data.split(":")
-    schedule_id = int(raw_id)
+    _, _, raw_id, raw_index = callback.data.split(":")
+    schedule_id, index = int(raw_id), int(raw_index)
     schedule = R.get(doc_id=schedule_id)
-    preset = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
+    presets = load_prompt_presets()
+    preset = presets[index] if 0 <= index < len(presets) else None
     if not schedule or not preset:
         await callback.answer("Schedule or System Message not found.", show_alert=True)
         return
