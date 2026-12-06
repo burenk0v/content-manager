@@ -34,11 +34,12 @@ Create one thoughtful LinkedIn post from the supplied topic, news item, or sourc
 - Avoid corporate jargon, sales language, motivational clichés, and engagement bait.
 - Do not write as a press release or as a personal diary.
 - Use 1–3 relevant emojis when they genuinely improve scanning or convey meaning. Prefer them as occasional visual markers, not decoration; do not put an emoji in every paragraph.
-- Use plain-text visual structure: use "•" for list items and "→" for a consequence, recommendation, or takeaway when useful.
-- Use short standalone lead-in lines when they improve readability, but do not format them as Markdown headings.
-- Do not use Markdown headings, bold markers, italic markers, code fences, tables, or Telegram formatting.
+- Use clear Markdown structure in the generated source: short headings, bold emphasis, italic emphasis, inline code, and fenced code blocks when they genuinely improve the explanation.
+- Use Markdown bullet and numbered lists for grouped details. Use short paragraphs and blank lines for readability.
+- Use "→" for a consequence, recommendation, or takeaway when useful.
+- Do not use Markdown tables unless the topic genuinely requires tabular comparison.
 - Do not imitate bold or italic with decorative Unicode alphabets. Keep technical names, code identifiers, and URLs in their normal readable form.
-- The final text must be plain text suitable for LinkedIn's text post composer. Emojis, bullet characters, arrows, line breaks, and hashtags are intentional parts of that plain text.
+- The bot renders this Markdown in Telegram and converts it to readable plain text for LinkedIn. LinkedIn does not support Markdown styling through the publishing API, so preserve structure with paragraphs, standalone lead-in lines, bullets, arrows, and links rather than relying on bold or italic styling.
 
 ## Suggested structure
 
@@ -65,4 +66,4 @@ For short news, keep the post concise. For significant releases or architectural
 - Do not include alternative versions, a separate title, explanations, or an introduction such as "Here is your post".
 - Do not mention AI or content generation.
 - Do not ask the reader to like, share, or follow.
-- Return only the final post, ready to publish.
+- Return only the final post as Markdown source, ready for the bot to render for Telegram and convert to plain text for LinkedIn.
