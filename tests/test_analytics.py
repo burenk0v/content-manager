@@ -15,6 +15,8 @@ class AnalyticsTests(unittest.TestCase):
             {"event_type": "published", "platform": "linkedin", "channel_name": "QA"},
             {"event_type": "topic_suggested", "duplicate": True},
             {"event_type": "topic_suggested", "duplicate": False},
+            {"event_type": "duplicate_topic_rejected"},
+            {"event_type": "judge_review", "verdict": "REJECT", "score": 4, "reasons": ["factual accuracy"]},
         ]
         result = summarize(events)
         self.assertEqual(result["judge_reject"], 1)
@@ -22,7 +24,8 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual(result["judge_rewrite_runs"], 2)
         self.assertEqual(result["judge_exhausted"], 1)
         self.assertEqual(result["published"], 2)
-        self.assertEqual(result["topics_duplicate"], 1)
+        self.assertEqual(result["topics_duplicate"], 2)
+        self.assertEqual(result["top_rejection_reasons"][0], ("factual accuracy", 1))
         self.assertEqual(result["channels"]["QA"]["telegram"], 1)
 
     def test_period_filter(self):

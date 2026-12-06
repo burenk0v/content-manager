@@ -1094,7 +1094,8 @@ def analytics_text(period="30d"):
         f'♻️ Runs requiring rewrite: {stats["judge_rewrite_runs"]} ({stats["judge_rewrite_rate"]:.0f}%)',
         f'🔁 Average regenerations: {stats["average_regenerations"]:.1f}',
         f'⚠️ Judge exhausted retries: {stats["judge_exhausted"]}',
-        f'⭐ Average Judge score: {score}', "",
+        f'⭐ Average Judge score: {score}',
+        "🧩 Common rejection reasons: " + (", ".join(f"{reason} ({count})" for reason, count in stats["top_rejection_reasons"]) or "—"), "",
         f'💡 Topics suggested: {stats["topics_suggested"]} (duplicates rejected: {stats["topics_duplicate"]})',
         f'❌ Drafts cancelled: {stats["drafts_cancelled"]}',
         f'🚫 Generation failures: {stats["generation_failures"]}',
@@ -1708,6 +1709,7 @@ async def continue_after_prompt_selection(callback, post_id, system_message, pro
         await generate_post_for_record(callback.message, post_id, edit=True)
     except Exception as error:
         logging.exception("Post generation failed")
+        record_event(A, "generation_failed", post=P.get(doc_id=post_id), error_type=type(error).__name__)
         P.update(
             {
                 "status": "failed",

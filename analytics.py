@@ -60,6 +60,9 @@ def summarize(events):
         if event.get("event_type") == "published":
             channels[event.get("channel_name") or "Unknown channel"][event.get("platform") or "unknown"] += 1
     topics = [e for e in events if e.get("event_type") == "topic_suggested"]
+    rejection_reasons = Counter(reason for event in reviews if event.get("verdict") == "REJECT"
+                                for reason in event.get("reasons", []) if reason)
+    duplicate_rejections = sum(bool(e.get("duplicate")) for e in topics) + counts["duplicate_topic_rejected"]
     published = [e for e in events if e.get("event_type") == "published"]
     return {
         "published": len(published),
@@ -72,7 +75,8 @@ def summarize(events):
         "judge_exhausted": sum(e.get("judge_status") == "exhausted" for e in finished),
         "average_score": sum(scores) / len(scores) if scores else None,
         "topics_suggested": len(topics),
-        "topics_duplicate": sum(bool(e.get("duplicate")) for e in topics),
+        "topics_duplicate": duplicate_rejections,
+        "top_rejection_reasons": rejection_reasons.most_common(3),
         "drafts_cancelled": counts["draft_cancelled"],
         "generation_failures": counts["generation_failed"],
         "schedule_failures": counts["schedule_failed"],
