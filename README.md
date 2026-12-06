@@ -15,6 +15,7 @@ There is no web UI, HTTP API, Docker, PostgreSQL, or external database.
 - Automatically review every generated draft with a separate AI Judge before showing it. Rejected drafts are regenerated with actionable feedback, up to five automatic retries; if all retries fail, the last draft is shown with a warning.
 - Select the destination channel at publishing time.
 - Browse saved drafts and published-topic history from the main menu.
+- View local analytics for Judge reviews and rewrites, topic suggestions and duplicate rejections, generation failures, cancellations, and publications by channel/platform (7/30/90 days or all time).
 - Create daily or weekly automatic publication schedules with a selected time, destination channel, and saved System Message. Scheduled posts are published only when the AI Judge approves them; unapproved drafts are retained for manual review. Schedules can be paused, resumed, and deleted.
 - Manage the prompt library in **Settings → System Messages**: view, edit, create, and delete prompts.
 - Configure an OpenAI-compatible provider or Anthropic, including the API Base URL, token, and model. Load available models or enter a model ID manually.
@@ -60,7 +61,7 @@ There are two ways to start:
 
 Review the draft and choose **📢 Publish**, **🔄 Regenerate**, or **❌ Cancel**. Publishing asks you to select one of the configured channels. A successful publication is added to the published-topic history and the temporary draft flow is cleaned up.
 
-The **📝 Drafts** menu lets you reopen saved drafts, including failed or unfinished generations. The **📚 Published Topics** menu shows publication history.
+The **📝 Drafts** menu lets you reopen saved drafts, including failed or unfinished generations. The **📚 Published Topics** menu shows publication history. The **📊 Analytics** menu summarizes telemetry collected from this update onward. It stores event metadata only, not post bodies, prompt contents, API tokens, or chat messages. Existing history is not backfilled.
 
 ### Schedule publications
 
