@@ -15,7 +15,7 @@ There is no web UI, HTTP API, Docker, PostgreSQL, or external database.
 - Automatically review every generated draft with a separate AI Judge before showing it. Rejected drafts are regenerated with actionable feedback, up to five automatic retries; if all retries fail, the last draft is shown with a warning.
 - Select the destination channel at publishing time.
 - Browse saved drafts and published-topic history from the main menu.
-- Create daily or weekly automatic publication schedules with a selected time, destination channel, and saved System Message. Schedules can be paused, resumed, and deleted.
+- Create daily or weekly automatic publication schedules with a selected time, destination channel, and saved System Message. Scheduled posts are published only when the AI Judge approves them; unapproved drafts are retained for manual review. Schedules can be paused, resumed, and deleted.
 - Manage the prompt library in **Settings → System Messages**: view, edit, create, and delete prompts.
 - Configure an OpenAI-compatible provider or Anthropic, including the API Base URL, token, and model. Load available models or enter a model ID manually.
 - Manage multiple publishing channels in **Settings → Publishing Channels**.
@@ -64,13 +64,13 @@ The **📝 Drafts** menu lets you reopen saved drafts, including failed or unfin
 
 ### Schedule publications
 
-Open **🗓️ Schedules → New Schedule** and choose a daily or weekly frequency. For weekly schedules, select a weekday; then enter the time in 24-hour `HH:MM` format, choose a destination channel, and select a saved System Message. The schedule is enabled after creation and publishes automatically after generating and reviewing a unique topic/post. You can pause, resume, or delete a schedule from its details.
+Open **🗓️ Schedules → New Schedule** and choose a daily or weekly frequency. For weekly schedules, select a weekday; then enter the time in 24-hour `HH:MM` format, choose a destination channel, and select a saved System Message. The schedule is enabled after creation. It generates a unique topic and post, then publishes automatically only if the AI Judge returns an approval. If the Judge exhausts its retries without approval, the draft remains in **Drafts**, the bot sends a failure/manual-review notification, and that occurrence is skipped. The schedule stays enabled for its next regular run. You can pause, resume, or delete a schedule from its details.
 
 Scheduled times use the **server's local timezone**. On a server configured for UTC, enter UTC times. The bot checks due schedules in the background and advances the next run before starting generation to avoid duplicate publications after restarts.
 
 ### AI content review
 
-Every generated draft is checked by an independent Judge using the bundled `prompts/judge.md` system prompt. The Judge evaluates compliance with the selected System Message, relevance, factual and technical accuracy, readability, and platform compatibility. If it rejects a draft, its actionable feedback is passed to the generator and the draft is regenerated. The bot allows the initial generation plus up to five automatic regenerations. If the Judge still rejects the fifth regenerated draft, the last version is delivered with a clear warning for manual review; it is not silently treated as approved.
+Every generated draft is checked by an independent Judge using the bundled `prompts/judge.md` system prompt. The Judge evaluates compliance with the selected System Message, relevance, factual and technical accuracy, readability, and platform compatibility. If it rejects a draft, its actionable feedback is passed to the generator and the draft is regenerated. The bot allows the initial generation plus up to five automatic regenerations. If the Judge still rejects the fifth regenerated draft, the last version is delivered with a clear warning for manual review; it is not silently treated as approved. For scheduled publications, this means the draft is retained in **Drafts** and is not published automatically. The bot notifies you, skips that occurrence, and leaves the schedule enabled for its next run.
 
 The Judge uses the currently configured AI provider and model in a separate request. Its prompt is installed into `/var/lib/content-manager/prompts/judge.md` on first startup and is kept separate from the selectable publishing prompts.
 
