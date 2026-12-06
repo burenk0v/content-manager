@@ -28,6 +28,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from openai import AsyncOpenAI
 from anthropic import AsyncAnthropic
 from tinydb import TinyDB, Query
+from linkedin_formatting import linkedin_plain_text
 
 logging.basicConfig(level=logging.INFO)
 BOT_TOKEN = os.environ["BOT_TOKEN"]
@@ -1932,32 +1933,6 @@ def linkedin_headers(access_token):
         "X-Restli-Protocol-Version": "2.0.0",
         "Content-Type": "application/json",
     }
-
-
-def linkedin_plain_text(markdown):
-    """Convert the shared Markdown draft into readable LinkedIn plain text.
-
-    LinkedIn's Posts API accepts plain text, so preserve the document structure
-    while removing Markdown syntax. In particular, only remove ATX heading
-    markers followed by whitespace; a hashtag such as #Python is content.
-    """
-    value = re.sub(
-        r"(?m)^[ \t]{0,3}\x60{3}[a-zA-Z0-9_-]*[ \t]*$",
-        "",
-        markdown,
-    )
-    value = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1 (\2)", value)
-    value = re.sub(r"(?m)^[ \t]{0,3}#{1,6}[ \t]+", "", value)
-    value = re.sub(r"(?m)^[ \t]*[-*+][ \t]+", "• ", value)
-    value = re.sub(r"(?m)^[ \t]*>[ \t]?", "", value)
-    value = re.sub(r"(?m)^[ \t]*[-*_]{3,}[ \t]*$", "", value)
-    value = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2), value)
-    value = re.sub(r"(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)", r"\1", value)
-    value = re.sub(r"(?<!_)_(?!\s)(.+?)(?<!\s)_(?!_)", r"\1", value)
-    value = re.sub(r"~~(.+?)~~", r"\1", value)
-    value = re.sub(r"\x60([^\x60]+)\x60", r"\1", value)
-    value = re.sub(r"\n{3,}", "\n\n", value)
-    return value.strip()
 
 
 def linkedin_access_token(channel):
