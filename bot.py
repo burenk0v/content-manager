@@ -2601,6 +2601,11 @@ async def publish_scheduled_post(bot, post_id, schedule, status_message):
         "published_at": published_at,
         "schedule_id": post.get("schedule_id"),
     })
+    R.update({
+        "last_topic": post["topic"],
+        "last_published_at": datetime.now().astimezone().isoformat(),
+        "last_error": "",
+    }, doc_ids=[schedule.doc_id])
     P.remove(doc_ids=[post_id])
     preview_chat_id = post.get("draft_chat_id")
     preview_message_id = post.get("draft_message_id")
@@ -2668,10 +2673,6 @@ async def schedule_worker(bot):
                     })
                     await generate_automatic_post(status, post_id, edit=True)
                     await publish_scheduled_post(bot, post_id, schedule, status)
-                    R.update({
-                        "last_published_at": datetime.now().astimezone().isoformat(),
-                        "last_topic": P.get(doc_id=post_id) or {},
-                    }, doc_ids=[schedule_id])
                 except Exception as error:
                     logging.exception("Scheduled publication %s failed", schedule_id)
                     R.update({
