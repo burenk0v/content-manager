@@ -1,6 +1,7 @@
 """RSS/Atom collection helpers for the local News Research workflow."""
 import asyncio
 import hashlib
+import json
 import html
 import ipaddress
 import re
@@ -286,19 +287,258 @@ async def collect_news(sources):
     return items[:80], errors
 
 
+
+ARTICLE_MIN_TEXT_CHARS = 350
+ARTICLE_MAX_TEXT_CHARS = 24000
+_ARTICLE_SKIP_TAGS = {
+    "aside", "button", "footer", "form", "header", "iframe", "nav",
+    "noscript", "script", "style", "svg", "template",
+}
+_ARTICLE_SKIP_HINTS = {
+    "advert", "breadcrumb", "cookie", "footer", "header", "menu",
+    "nav", "newsletter", "promo", "recommend", "related", "share",
+    "sidebar", "social", "subscribe", "toolbar",
+}
+_ARTICLE_BODY_HINTS = {
+    "article-body", "article-content", "article__body", "article__content",
+    "entry-content", "post-content", "post-body", "story-body",
+    "story-content", "content-body", "prose",
+}
+
+
+class _ArticleHTMLParser(HTMLParser):
+    """Build a small HTML tree and collect metadata/JSON-LD for article extraction."""
+
+    VOID_TAGS = {
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "param", "source", "track", "wbr",
+    }
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = {"tag": "document", "attrs": {}, "children": []}
+        self.stack = [self.root]
+        self.metadata = {}
+        self.json_ld = []
+        self._json_ld_depth = 0
+        self._json_ld_parts = []
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        values = {key.lower(): value or "" for key, value in attrs}
+        if self._json_ld_depth:
+            if tag == "script":
+                self._json_ld_depth += 1
+            return
+        if tag == "script" and "ld+json" in values.get("type", "").lower():
+            self._json_ld_depth = 1
+            self._json_ld_parts = []
+            return
+        if tag == "meta":
+            key = (values.get("property") or values.get("name") or values.get("itemprop") or "").lower()
+            value = values.get("content", "").strip()
+            if key and value:
+                self.metadata[key] = value
+        node = {"tag": tag, "attrs": values, "children": []}
+        self.stack[-1]["children"].append(node)
+        if tag not in self.VOID_TAGS:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag.lower() not in self.VOID_TAGS:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if self._json_ld_depth:
+            if tag == "script":
+                self._json_ld_depth -= 1
+                if self._json_ld_depth == 0:
+                    self.json_ld.append("".join(self._json_ld_parts))
+                    self._json_ld_parts = []
+            return
+        for index in range(len(self.stack) - 1, 0, -1):
+            if self.stack[index]["tag"] == tag:
+                del self.stack[index:]
+                break
+
+    def handle_data(self, data):
+        if self._json_ld_depth:
+            self._json_ld_parts.append(data)
+            return
+        if data and data.strip():
+            self.stack[-1]["children"].append(data)
+
+
+def _node_text(node):
+    parts = []
+
+    def walk(current):
+        if isinstance(current, str):
+            value = " ".join(current.split())
+            if value:
+                parts.append(value)
+            return
+        tag = current["tag"]
+        attrs = current["attrs"]
+        if tag in _ARTICLE_SKIP_TAGS:
+            return
+        hints = " ".join((attrs.get("id", ""), attrs.get("class", ""))).lower()
+        if any(hint in hints for hint in _ARTICLE_SKIP_HINTS):
+            return
+        if tag in {"p", "div", "section", "article", "h1", "h2", "h3", "h4", "li", "blockquote", "pre", "br"}:
+            if parts and parts[-1] != "\n":
+                parts.append("\n")
+        for child in current["children"]:
+            walk(child)
+        if tag in {"p", "div", "section", "article", "h1", "h2", "h3", "h4", "li", "blockquote", "pre"}:
+            if parts and parts[-1] != "\n":
+                parts.append("\n")
+
+    walk(node)
+    lines = []
+    for part in parts:
+        if part == "\n":
+            if lines and lines[-1] != "":
+                lines.append("")
+        else:
+            lines.append(part)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def _article_nodes(root):
+    found = []
+
+    def walk(node):
+        if isinstance(node, str):
+            return
+        attrs = node["attrs"]
+        tag = node["tag"]
+        identity = (attrs.get("id", "") + " " + attrs.get("class", "")).lower()
+        tokens = set(re.findall(r"[a-z0-9_-]+", identity))
+        score = 0
+        if tag == "article":
+            score += 100
+        if tag == "main" or attrs.get("role") == "main":
+            score += 60
+        if attrs.get("itemprop", "").lower() == "articlebody":
+            score += 140
+        if tokens & _ARTICLE_BODY_HINTS:
+            score += 130
+        if "content" in tokens or "article" in tokens or "post" in tokens:
+            score += 20
+        if score:
+            text = _node_text(node)
+            if len(text) >= ARTICLE_MIN_TEXT_CHARS:
+                found.append((score, len(text), text))
+        if tag not in _ARTICLE_SKIP_TAGS:
+            for child in node["children"]:
+                walk(child)
+
+    walk(root)
+    return found
+
+
+def _article_body_from_json_ld(documents):
+    def visit(value):
+        if isinstance(value, dict):
+            body = value.get("articleBody")
+            if isinstance(body, str) and len(body.strip()) >= ARTICLE_MIN_TEXT_CHARS:
+                return body.strip(), str(value.get("headline") or "")
+            for child in value.values():
+                found = visit(child)
+                if found:
+                    return found
+        elif isinstance(value, list):
+            for child in value:
+                found = visit(child)
+                if found:
+                    return found
+        return None
+
+    for raw in documents:
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        found = visit(parsed)
+        if found:
+            return found
+    return "", ""
+
+
+def extract_article_content(html_text):
+    """Extract the article body, not the page's navigation or surrounding chrome."""
+    parser = _ArticleHTMLParser()
+    try:
+        parser.feed(html_text or "")
+        parser.close()
+    except Exception as error:
+        raise ValueError("The article HTML could not be parsed.") from error
+
+    json_body, json_title = _article_body_from_json_ld(parser.json_ld)
+    candidates = _article_nodes(parser.root)
+    if candidates:
+        # Prefer semantic article containers, then the most complete body at that level.
+        candidates.sort(key=lambda item: (item[0], min(item[1], ARTICLE_MAX_TEXT_CHARS)), reverse=True)
+        body = candidates[0][2]
+        method = "semantic HTML"
+    elif json_body:
+        body = clean_html(json_body, limit=ARTICLE_MAX_TEXT_CHARS)
+        method = "JSON-LD articleBody"
+    else:
+        raise ValueError("No readable article body was found (no article/main/content container).")
+
+    body = re.sub(r"[ \t]+\n", "\n", body)
+    body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    if len(body) < ARTICLE_MIN_TEXT_CHARS:
+        raise ValueError(
+            f"The extracted article body is too short ({len(body)} characters; "
+            f"at least {ARTICLE_MIN_TEXT_CHARS} are required)."
+        )
+    title = (
+        parser.metadata.get("og:title")
+        or parser.metadata.get("twitter:title")
+        or json_title
+    )
+    if not title:
+        title_nodes = []
+
+        def find_headings(node):
+            if isinstance(node, str):
+                return
+            if node["tag"] == "h1":
+                value = _node_text(node)
+                if value:
+                    title_nodes.append(value)
+            for child in node["children"]:
+                find_headings(child)
+
+        find_headings(parser.root)
+        title = title_nodes[0] if title_nodes else ""
+    return {
+        "title": clean_html(title, limit=300),
+        "text": body[:ARTICLE_MAX_TEXT_CHARS],
+        "extraction_method": method,
+        "character_count": min(len(body), ARTICLE_MAX_TEXT_CHARS),
+    }
+
+
 async def fetch_article_excerpt(url):
-    """Fetch a bounded public HTTPS article excerpt; failure is handled by the caller."""
-    safe_url = await validate_feed_url(url)
-    timeout = aiohttp.ClientTimeout(total=18, connect=8)
-    async with aiohttp.ClientSession(headers={"User-Agent": "ContentManager-NewsResearch/1.0"}) as session:
-        async with session.get(safe_url, timeout=timeout, allow_redirects=False) as response:
-            if response.status != 200:
-                raise ValueError(f"Article returned HTTP {response.status}.")
-            content_type = response.headers.get("Content-Type", "").lower()
-            if "html" not in content_type:
-                raise ValueError("The source URL did not return an HTML article.")
-            body = await response.content.read(1_000_001)
-            if len(body) > 1_000_000:
-                body = body[:1_000_000]
-            charset = response.charset or "utf-8"
-    return clean_html(body.decode(charset, errors="replace"), limit=6000)
+    """Fetch and extract the main article body from a validated public HTTPS page."""
+    timeout = aiohttp.ClientTimeout(total=35, connect=12, sock_read=20)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; ContentManager-NewsResearch/1.0; +article reader)",
+        "Accept": "text/html,application/xhtml+xml",
+        "Accept-Language": "en-US,en;q=0.8",
+    }
+    async with aiohttp.ClientSession(headers=headers) as session:
+        body, final_url, content_type = await _read_public_url(
+            session, url, max_bytes=2_000_000, timeout=timeout
+        )
+    if "html" not in content_type and "<html" not in body[:1000].lower():
+        raise ValueError(f"The source URL did not return an HTML article ({content_type or 'unknown content type'}).")
+    article = extract_article_content(body)
+    article["url"] = final_url
+    return article
