@@ -1,6 +1,6 @@
 import unittest
 
-from news_research import clean_html, parse_feed, parse_published
+from news_research import DEFAULT_FEEDS, clean_html, discover_feed_url, parse_feed, parse_published
 
 
 class NewsResearchTests(unittest.TestCase):
@@ -35,6 +35,32 @@ class NewsResearchTests(unittest.TestCase):
         a = parse_feed(first, "Feed A", "https://a.example/feed.xml")[0]
         b = parse_feed(second, "Feed B", "https://b.example/feed.xml")[0]
         self.assertEqual(a["item_key"], b["item_key"])
+
+
+    def test_discover_atom_feed_from_html_page(self):
+        page = """<html><head><link rel="alternate" type="application/atom+xml"
+        title="Feed" href="/atom.xml"></head></html>"""
+        self.assertEqual(
+            discover_feed_url(page, "https://example.com/blog/"),
+            "https://example.com/atom.xml",
+        )
+
+    def test_ignore_non_feed_links_and_insecure_discovery(self):
+        page = """<link rel="stylesheet" href="/style.css">
+        <link rel="alternate" type="application/rss+xml" href="http://example.com/feed.xml">"""
+        self.assertEqual(discover_feed_url(page, "https://example.com/"), "")
+
+    def test_empty_feed_is_valid_xml_but_contains_no_items(self):
+        self.assertEqual(parse_feed("<rss><channel><title>Empty</title></channel></rss>"), [])
+
+
+    def test_pyqa_defaults_use_current_testing_news_not_archived_podcast(self):
+        sources = DEFAULT_FEEDS["pyqa"]
+        self.assertTrue(any(
+            source["url"] == "https://feed.infoq.com/software_testing/news/"
+            for source in sources
+        ))
+        self.assertFalse(any("testandcode_feed.xml" in source["url"] for source in sources))
 
     def test_invalid_xml_is_rejected(self):
         with self.assertRaises(ValueError):

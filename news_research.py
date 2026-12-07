@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 import aiohttp
 
@@ -18,7 +18,7 @@ DEFAULT_FEEDS = {
     "pyqa": [
         {"name": "Python Blog", "url": "https://blog.python.org/rss.xml"},
         {"name": "Real Python", "url": "https://realpython.com/atom.xml"},
-        {"name": "Test and Code", "url": "https://pythontest.com/testandcode_feed.xml"},
+        {"name": "InfoQ Software Testing", "url": "https://feed.infoq.com/software_testing/news/"},
     ],
     "snakeandgopher": [
         {"name": "Python Blog", "url": "https://blog.python.org/rss.xml"},
@@ -150,24 +150,121 @@ async def validate_feed_url(url):
     return parsed.geturl()
 
 
+class _FeedDiscovery(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() != "link":
+            return
+        values = {key.lower(): value for key, value in attrs}
+        rel = (values.get("rel") or "").lower().split()
+        media_type = (values.get("type") or "").lower()
+        href = values.get("href")
+        if href and "alternate" in rel and any(
+            marker in media_type for marker in ("rss", "atom", "xml")
+        ):
+            self.links.append(href)
+
+
+def discover_feed_url(html_text, page_url):
+    parser = _FeedDiscovery()
+    try:
+        parser.feed(html_text[:200_000])
+    except Exception:
+        return ""
+    for href in parser.links:
+        candidate = urljoin(page_url, href)
+        parsed = urlparse(candidate)
+        if parsed.scheme == "https" and parsed.hostname:
+            return candidate
+    return ""
+
+
+async def _read_public_url(session, url, *, max_bytes, timeout):
+    """Fetch with validated, manually-followed redirects to prevent SSRF."""
+    current = await validate_feed_url(url)
+    for redirect_count in range(4):
+        async with session.get(
+            current, timeout=timeout, allow_redirects=False
+        ) as response:
+            if response.status in {301, 302, 303, 307, 308}:
+                location = response.headers.get("Location")
+                if not location:
+                    raise ValueError(f"Server returned HTTP {response.status} without a redirect target.")
+                if redirect_count == 3:
+                    raise ValueError("Too many redirects while fetching the feed.")
+                current = await validate_feed_url(urljoin(current, location))
+                continue
+            if response.status != 200:
+                raise ValueError(
+                    f"Feed returned HTTP {response.status} "
+                    f"({response.headers.get('Content-Type', 'unknown content type')})."
+                )
+            body = await response.content.read(max_bytes + 1)
+            if len(body) > max_bytes:
+                raise ValueError(f"The response exceeds the {max_bytes // 1_000_000} MB safety limit.")
+            charset = response.charset or "utf-8"
+            content_type = response.headers.get("Content-Type", "").lower()
+            return body.decode(charset, errors="replace"), current, content_type
+    raise ValueError("Could not fetch the feed.")
+
+
 async def fetch_feed(session, source):
     url = await validate_feed_url(source.get("url", ""))
-    timeout = aiohttp.ClientTimeout(total=20, connect=8)
-    async with session.get(url, timeout=timeout, allow_redirects=False) as response:
-        if response.status != 200:
-            raise ValueError(f"Feed returned HTTP {response.status}.")
-        content_type = response.headers.get("Content-Type", "").lower()
-        if "html" in content_type and "xml" not in content_type:
-            raise ValueError("The URL returned HTML instead of an RSS/Atom feed.")
-        body = await response.content.read(2_000_001)
-        if len(body) > 2_000_000:
-            raise ValueError("The RSS/Atom feed exceeds the 2 MB safety limit.")
-        charset = response.charset or "utf-8"
-    return parse_feed(body.decode(charset, errors="replace"), source.get("name") or urlparse(url).netloc, url)
+    timeout = aiohttp.ClientTimeout(total=45, connect=18, sock_read=25)
+    last_error = None
+    for attempt in range(2):
+        try:
+            body, final_url, content_type = await _read_public_url(
+                session, url, max_bytes=2_000_000, timeout=timeout
+            )
+            try:
+                items = parse_feed(body, source.get("name") or urlparse(final_url).netloc, final_url)
+            except ValueError as parse_error:
+                # Some publishers expose an HTML landing page with an advertised
+                # RSS/Atom URL instead of serving the feed at the supplied URL.
+                discovered = discover_feed_url(body, final_url) if (
+                    "html" in content_type or "<html" in body[:1000].lower()
+                ) else ""
+                if not discovered:
+                    preview = clean_html(body[:500], limit=180)
+                    detail = f" ({content_type or 'unknown content type'}"
+                    if preview:
+                        detail += f": {preview}"
+                    detail += ")"
+                    raise ValueError(str(parse_error) + detail) from parse_error
+                body, final_url, content_type = await _read_public_url(
+                    session, discovered, max_bytes=2_000_000, timeout=timeout
+                )
+                items = parse_feed(
+                    body, source.get("name") or urlparse(final_url).netloc, final_url
+                )
+            if not items:
+                raise ValueError(
+                    f"No RSS/Atom entries found ({content_type or 'unknown content type'})."
+                )
+            return items
+        except (aiohttp.ClientError, asyncio.TimeoutError) as error:
+            last_error = error
+            if attempt == 0:
+                await asyncio.sleep(1.0)
+                continue
+            if isinstance(error, asyncio.TimeoutError):
+                raise ValueError("Connection timed out after retrying (45 seconds per attempt).") from error
+            raise ValueError(f"Network error after retrying: {type(error).__name__}: {error}") from error
+    raise ValueError(f"Could not fetch feed: {last_error}")
+
+
 
 
 async def collect_news(sources):
-    headers = {"User-Agent": "ContentManager-NewsResearch/1.0 (+RSS reader)"}
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; ContentManager-NewsResearch/1.0; +RSS reader)",
+        "Accept": "application/atom+xml, application/rss+xml, application/xml, text/xml, */*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.8",
+    }
     connector = aiohttp.TCPConnector(limit=8)
     results, errors = [], []
     async with aiohttp.ClientSession(headers=headers, connector=connector) as session:
