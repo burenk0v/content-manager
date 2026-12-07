@@ -1,0 +1,163 @@
+"""RSS/Atom collection helpers for the local News Research workflow."""
+import asyncio
+import calendar
+import hashlib
+import html
+import ipaddress
+import re
+import socket
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
+from urllib.parse import urlparse
+
+import aiohttp
+
+
+class _TextExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+
+    def handle_data(self, data):
+        value = " ".join(data.split())
+        if value:
+            self.parts.append(value)
+
+
+def clean_html(value, limit=2400):
+    parser = _TextExtractor()
+    try:
+        parser.feed(value or "")
+        text = " ".join(parser.parts)
+    except Exception:
+        text = re.sub(r"<[^>]+>", " ", value or "")
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()[:limit]
+
+
+def _local_name(tag):
+    return tag.rsplit("}", 1)[-1].lower()
+
+
+def _child_text(element, names):
+    for child in element.iter():
+        if _local_name(child.tag) in names and child.text and child.text.strip():
+            return child.text.strip()
+    return ""
+
+
+def _link(element):
+    for child in element:
+        if _local_name(child.tag) == "link":
+            href = child.attrib.get("href")
+            if href and child.attrib.get("rel", "alternate") in {"alternate", ""}:
+                return href.strip()
+            if child.text and child.text.strip():
+                return child.text.strip()
+    return ""
+
+
+def parse_published(value):
+    if not value:
+        return ""
+    try:
+        parsed = parsedate_to_datetime(value)
+    except (TypeError, ValueError, OverflowError):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return ""
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat()
+
+
+def parse_feed(xml_text, source_name="", source_url=""):
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as error:
+        raise ValueError("The feed is not valid RSS/Atom XML.") from error
+
+    entries = [node for node in root.iter() if _local_name(node.tag) in {"item", "entry"}]
+    result = []
+    for entry in entries[:30]:
+        title = _child_text(entry, {"title"})
+        link = _link(entry) or _child_text(entry, {"link"})
+        summary = _child_text(entry, {"encoded", "description", "summary", "content"})
+        published = _child_text(entry, {"pubdate", "published", "updated", "date", "created"})
+        if not title or not link:
+            continue
+        link = html.unescape(link.strip())
+        if not link.startswith(("https://", "http://")):
+            continue
+        identity = _child_text(entry, {"guid", "id"}) or link
+        result.append({
+            "title": clean_html(title, 300),
+            "url": link,
+            "summary": clean_html(summary),
+            "published_at": parse_published(published),
+            "source_name": source_name or source_url,
+            "source_url": source_url,
+            "guid": identity[:500],
+            "item_key": hashlib.sha256((source_url + "\n" + identity).encode("utf-8")).hexdigest(),
+        })
+    return result
+
+
+async def validate_feed_url(url):
+    parsed = urlparse((url or "").strip())
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Use a public HTTPS RSS/Atom URL without embedded credentials.")
+    host = parsed.hostname.rstrip(".").lower()
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+        raise ValueError("Local and private network feed URLs are not allowed.")
+    try:
+        literal = ipaddress.ip_address(host)
+        addresses = [literal]
+    except ValueError:
+        try:
+            loop = asyncio.get_running_loop()
+            records = await loop.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+            addresses = [ipaddress.ip_address(record[4][0]) for record in records]
+        except (OSError, ValueError):
+            raise ValueError("The feed host could not be resolved.") from None
+    if not addresses or any(not address.is_global for address in addresses):
+        raise ValueError("Feed URLs must resolve only to public IP addresses.")
+    return parsed.geturl()
+
+
+async def fetch_feed(session, source):
+    url = await validate_feed_url(source.get("url", ""))
+    timeout = aiohttp.ClientTimeout(total=20, connect=8)
+    async with session.get(url, timeout=timeout, allow_redirects=False) as response:
+        if response.status != 200:
+            raise ValueError(f"Feed returned HTTP {response.status}.")
+        content_type = response.headers.get("Content-Type", "").lower()
+        if "html" in content_type and "xml" not in content_type:
+            raise ValueError("The URL returned HTML instead of an RSS/Atom feed.")
+        body = await response.text(errors="replace")
+    return parse_feed(body, source.get("name") or urlparse(url).netloc, url)
+
+
+async def collect_news(sources):
+    headers = {"User-Agent": "ContentManager-NewsResearch/1.0 (+RSS reader)"}
+    connector = aiohttp.TCPConnector(limit=8)
+    results, errors = [], []
+    async with aiohttp.ClientSession(headers=headers, connector=connector) as session:
+        tasks = [fetch_feed(session, source) for source in sources if source.get("enabled", True)]
+        outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+    for source, outcome in zip([s for s in sources if s.get("enabled", True)], outcomes):
+        if isinstance(outcome, Exception):
+            errors.append({"source": source.get("name") or source.get("url", "RSS"), "error": str(outcome)[:240]})
+        else:
+            results.extend(outcome)
+    unique = {}
+    for item in results:
+        unique.setdefault(item["item_key"], item)
+    items = sorted(
+        unique.values(),
+        key=lambda item: item.get("published_at") or "",
+        reverse=True,
+    )
+    return items[:80], errors
