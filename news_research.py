@@ -260,7 +260,7 @@ async def fetch_feed(session, source):
 
 
 async def collect_news(sources):
-    headers = {"User-Agent": "ContentManager-NewsResearch/1.0 (+RSS reader)"}
+    headers = {\n        "User-Agent": "Mozilla/5.0 (compatible; ContentManager-NewsResearch/1.0; +RSS reader)",\n        "Accept": "application/atom+xml, application/rss+xml, application/xml, text/xml, */*;q=0.8",\n        "Accept-Language": "en-US,en;q=0.8",\n    }
     connector = aiohttp.TCPConnector(limit=8)
     results, errors = [], []
     async with aiohttp.ClientSession(headers=headers, connector=connector) as session:
