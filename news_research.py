@@ -18,7 +18,7 @@ DEFAULT_FEEDS = {
     "pyqa": [
         {"name": "Python Blog", "url": "https://blog.python.org/rss.xml"},
         {"name": "Real Python", "url": "https://realpython.com/atom.xml"},
-        {"name": "Test and Code", "url": "https://pythontest.com/testandcode_feed.xml"},
+        {"name": "InfoQ Software Testing", "url": "https://feed.infoq.com/software_testing/news/"},
     ],
     "snakeandgopher": [
         {"name": "Python Blog", "url": "https://blog.python.org/rss.xml"},
