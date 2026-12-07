@@ -30,8 +30,19 @@ class _TextExtractor(HTMLParser):
     def __init__(self):
         super().__init__()
         self.parts = []
+        self.skip_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() in {"script", "style", "noscript", "svg"}:
+            self.skip_depth += 1
+
+    def handle_endtag(self, tag):
+        if tag.lower() in {"script", "style", "noscript", "svg"} and self.skip_depth:
+            self.skip_depth -= 1
 
     def handle_data(self, data):
+        if self.skip_depth:
+            return
         value = " ".join(data.split())
         if value:
             self.parts.append(value)
@@ -147,8 +158,11 @@ async def fetch_feed(session, source):
         content_type = response.headers.get("Content-Type", "").lower()
         if "html" in content_type and "xml" not in content_type:
             raise ValueError("The URL returned HTML instead of an RSS/Atom feed.")
-        body = await response.text(errors="replace")
-    return parse_feed(body, source.get("name") or urlparse(url).netloc, url)
+        body = await response.content.read(2_000_001)
+        if len(body) > 2_000_000:
+            raise ValueError("The RSS/Atom feed exceeds the 2 MB safety limit.")
+        charset = response.charset or "utf-8"
+    return parse_feed(body.decode(charset, errors="replace"), source.get("name") or urlparse(url).netloc, url)
 
 
 async def collect_news(sources):
