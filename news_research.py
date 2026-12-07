@@ -111,7 +111,7 @@ def parse_feed(xml_text, source_name="", source_url=""):
             "source_name": source_name or source_url,
             "source_url": source_url,
             "guid": identity[:500],
-            "item_key": hashlib.sha256((source_url + "\n" + identity).encode("utf-8")).hexdigest(),
+            "item_key": hashlib.sha256(link.rstrip("/").encode("utf-8")).hexdigest(),
         })
     return result
 
@@ -172,3 +172,21 @@ async def collect_news(sources):
         reverse=True,
     )
     return items[:80], errors
+
+
+async def fetch_article_excerpt(url):
+    """Fetch a bounded public HTTPS article excerpt; failure is handled by the caller."""
+    safe_url = await validate_feed_url(url)
+    timeout = aiohttp.ClientTimeout(total=18, connect=8)
+    async with aiohttp.ClientSession(headers={"User-Agent": "ContentManager-NewsResearch/1.0"}) as session:
+        async with session.get(safe_url, timeout=timeout, allow_redirects=False) as response:
+            if response.status != 200:
+                raise ValueError(f"Article returned HTTP {response.status}.")
+            content_type = response.headers.get("Content-Type", "").lower()
+            if "html" not in content_type:
+                raise ValueError("The source URL did not return an HTML article.")
+            body = await response.content.read(1_000_001)
+            if len(body) > 1_000_000:
+                body = body[:1_000_000]
+            charset = response.charset or "utf-8"
+    return clean_html(body.decode(charset, errors="replace"), limit=6000)
