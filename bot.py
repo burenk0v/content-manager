@@ -1089,6 +1089,22 @@ async def test_llm(callback):
 
 
 def ensure_news_sources(prompt_id):
+    # Replace the retired Test & Code podcast feed in existing installations.
+    # It is an archived show (final episode in August 2025), not a current QA news feed.
+    if prompt_id == "pyqa":
+        archived = NS.get(
+            (Q.prompt_id == prompt_id)
+            & (Q.url == "https://pythontest.com/testandcode_feed.xml")
+        )
+        if archived:
+            NS.update(
+                {
+                    "name": "InfoQ Software Testing",
+                    "url": "https://feed.infoq.com/software_testing/news/",
+                    "enabled": True,
+                },
+                doc_ids=[archived.doc_id],
+            )
     marker = "news_sources_seeded:" + prompt_id
     if get(marker) == "1":
         return
