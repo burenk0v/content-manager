@@ -1450,6 +1450,13 @@ async def news_generate_article(callback):
     if item.get("selected_at"):
         await callback.answer("This news item has already been used to create a draft.", show_alert=True)
         return
+    duplicate = find_duplicate_topic(item.get("title", ""))
+    if duplicate:
+        await callback.answer(
+            "A similar topic has already been published: " + duplicate["topic"][:120],
+            show_alert=True,
+        )
+        return
     if not get("api_key") or not get("model"):
         await callback.answer("⚙️ Configure the AI provider, API token, and model first.", show_alert=True)
         return
@@ -1493,6 +1500,7 @@ async def news_generate_article(callback):
     except Exception as error:
         logging.exception("News article generation failed")
         record_event(A, "generation_failed", post=P.get(doc_id=post_id) or {}, error_type=type(error).__name__)
+        NI.update({"selected_at": ""}, doc_ids=[item_id])
         P.update({"status": "failed"}, doc_ids=[post_id])
         await callback.message.edit_text(
             "❌ Article generation failed: " + escape_md(str(error)[:900]),
