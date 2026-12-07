@@ -1204,7 +1204,7 @@ async def news_manage_sources(callback):
 
 @dp.callback_query(F.data.startswith("nr:a:"))
 async def news_add_source(callback, state: FSMContext):
-    prompt_id = callback.data.split(":", 3)[3]
+    prompt_id = callback.data.split(":", 2)[2]
     if not any(item["id"] == prompt_id for item in load_prompt_presets()):
         await callback.answer("❌ System Message not found.", show_alert=True)
         return
