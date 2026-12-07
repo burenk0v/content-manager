@@ -1106,7 +1106,7 @@ def news_prompt_keyboard():
     for prompt in load_prompt_presets():
         keyboard.button(
             text="📄 " + prompt["title"][:55],
-            callback_data=f"news:prompt:{prompt['id']}",
+            callback_data=f"nr:p:{prompt['id']}",
         )
     keyboard.button(text="🏠 Main Menu", callback_data="home")
     keyboard.adjust(1)
@@ -1115,8 +1115,8 @@ def news_prompt_keyboard():
 
 def news_prompt_keyboard_actions(prompt_id):
     keyboard = InlineKeyboardBuilder()
-    keyboard.button(text="🔎 Find Latest News", callback_data=f"news:find:{prompt_id}")
-    keyboard.button(text="📡 Manage RSS Sources", callback_data=f"news:sources:{prompt_id}")
+    keyboard.button(text="🔎 Find Latest News", callback_data=f"nr:f:{prompt_id}")
+    keyboard.button(text="📡 Manage RSS Sources", callback_data=f"nr:s:{prompt_id}")
     keyboard.button(text="⬅️ Back to Prompts", callback_data="news:menu")
     keyboard.adjust(1)
     return keyboard.as_markup()
@@ -1129,10 +1129,10 @@ def news_sources_keyboard(prompt_id):
     for source in sources:
         keyboard.button(
             text="🗑️ " + (source.get("name") or "RSS source")[:48],
-            callback_data=f"news:source:delete:{source.doc_id}:{prompt_id}",
+            callback_data=f"nr:d:{source.doc_id}:{prompt_id}",
         )
-    keyboard.button(text="➕ Add RSS Source", callback_data=f"news:source:add:{prompt_id}")
-    keyboard.button(text="⬅️ Back", callback_data=f"news:prompt:{prompt_id}")
+    keyboard.button(text="➕ Add RSS Source", callback_data=f"nr:a:{prompt_id}")
+    keyboard.button(text="⬅️ Back", callback_data=f"nr:p:{prompt_id}")
     keyboard.adjust(1)
     return keyboard.as_markup()
 
@@ -1163,7 +1163,7 @@ async def news_research_menu(callback, state: FSMContext):
     await callback.answer()
 
 
-@dp.callback_query(F.data.startswith("news:prompt:"))
+@dp.callback_query(F.data.startswith("nr:p:"))
 async def news_prompt_menu(callback):
     prompt_id = callback.data.split(":", 2)[2]
     prompt = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
@@ -1181,7 +1181,7 @@ async def news_prompt_menu(callback):
     await callback.answer()
 
 
-@dp.callback_query(F.data.startswith("news:sources:"))
+@dp.callback_query(F.data.startswith("nr:s:"))
 async def news_manage_sources(callback):
     prompt_id = callback.data.split(":", 2)[2]
     prompt = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
@@ -1202,7 +1202,7 @@ async def news_manage_sources(callback):
     await callback.answer()
 
 
-@dp.callback_query(F.data.startswith("news:source:add:"))
+@dp.callback_query(F.data.startswith("nr:a:"))
 async def news_add_source(callback, state: FSMContext):
     prompt_id = callback.data.split(":", 3)[3]
     if not any(item["id"] == prompt_id for item in load_prompt_presets()):
@@ -1215,7 +1215,7 @@ async def news_add_source(callback, state: FSMContext):
         menu_chat_id=callback.message.chat.id,
     )
     keyboard = InlineKeyboardBuilder()
-    keyboard.button(text="❌ Cancel", callback_data=f"news:sources:{prompt_id}")
+    keyboard.button(text="❌ Cancel", callback_data=f"nr:s:{prompt_id}")
     await callback.message.edit_text(
         "➕ Send a public HTTPS RSS or Atom feed URL. The bot will validate the feed before saving it.",
         reply_markup=keyboard.as_markup(), parse_mode=None,
@@ -1258,18 +1258,18 @@ async def news_source_url_received(message, state: FSMContext, bot: Bot):
     )
 
 
-@dp.callback_query(F.data.startswith("news:source:delete:"))
+@dp.callback_query(F.data.startswith("nr:d:"))
 async def news_delete_source(callback):
     try:
-        _, _, _, raw_id, prompt_id = callback.data.split(":", 4)
-        source_id = int(raw_id)
-    except (ValueError, IndexError):
+        source_id = int(callback.data.rsplit(":", 1)[1])
+    except ValueError:
         await callback.answer("⚠️ Invalid RSS source.", show_alert=True)
         return
     source = NS.get(doc_id=source_id)
-    if not source or source.get("prompt_id") != prompt_id:
+    if not source:
         await callback.answer("⚠️ RSS source not found.", show_alert=True)
         return
+    prompt_id = source.get("prompt_id")
     NS.remove(doc_ids=[source_id])
     sources = NS.search(Q.prompt_id == prompt_id)
     lines = ["📡 RSS Sources", ""]
@@ -1326,7 +1326,7 @@ async def rank_news_candidates(prompt, items):
         return items, False
 
 
-@dp.callback_query(F.data.startswith("news:find:"))
+@dp.callback_query(F.data.startswith("nr:f:"))
 async def news_find_latest(callback):
     prompt_id = callback.data.split(":", 2)[2]
     prompt = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
@@ -1392,8 +1392,8 @@ async def news_find_latest(callback):
     for item in visible:
         title = " ".join(item.get("title", "Untitled").split())
         keyboard.button(text=("📰 " + title)[:60], callback_data=f"news:item:{item['doc_id']}")
-    keyboard.button(text="🔄 Refresh", callback_data=f"news:find:{prompt_id}")
-    keyboard.button(text="⬅️ Back", callback_data=f"news:prompt:{prompt_id}")
+    keyboard.button(text="🔄 Refresh", callback_data=f"nr:f:{prompt_id}")
+    keyboard.button(text="⬅️ Back", callback_data=f"nr:p:{prompt_id}")
     keyboard.adjust(1)
     lines = [f"📰 Latest News · {prompt['title']}", "", f"Found {len(visible)} new stories:"]
     for index, item in enumerate(visible, 1):
@@ -1426,7 +1426,7 @@ async def news_show_item(callback):
     )
     keyboard = InlineKeyboardBuilder()
     keyboard.button(text="✍️ Generate Article", callback_data=f"news:generate:{item_id}")
-    keyboard.button(text="⬅️ Back to News", callback_data=f"news:find:{prompt_id}")
+    keyboard.button(text="⬅️ Back to News", callback_data=f"nr:f:{prompt_id}")
     keyboard.adjust(1)
     await callback.message.edit_text(text[:3900], reply_markup=keyboard.as_markup(), parse_mode=None)
     await callback.answer()
