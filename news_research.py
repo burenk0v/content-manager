@@ -1,6 +1,5 @@
 """RSS/Atom collection helpers for the local News Research workflow."""
 import asyncio
-import calendar
 import hashlib
 import html
 import ipaddress
@@ -13,6 +12,18 @@ from html.parser import HTMLParser
 from urllib.parse import urlparse
 
 import aiohttp
+
+
+DEFAULT_FEEDS = {
+    "pyqa": [
+        {"name": "Python Blog", "url": "https://blog.python.org/feeds/posts/default?alt=rss"},
+        {"name": "Real Python", "url": "https://realpython.com/atom.xml"},
+    ],
+    "snakeandgopher": [
+        {"name": "Python Blog", "url": "https://blog.python.org/feeds/posts/default?alt=rss"},
+        {"name": "Go Blog", "url": "https://go.dev/blog/feed.atom"},
+    ],
+}
 
 
 class _TextExtractor(HTMLParser):
