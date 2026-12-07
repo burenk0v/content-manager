@@ -29,6 +29,13 @@ class NewsResearchTests(unittest.TestCase):
         self.assertEqual(items[0]["summary"], "Runtime updates")
         self.assertIn("2026-12-07", items[0]["published_at"])
 
+    def test_duplicate_links_have_the_same_identity_across_sources(self):
+        first = """<rss><channel><item><title>Story</title><link>https://example.com/story</link><guid>feed-a</guid></item></channel></rss>"""
+        second = """<rss><channel><item><title>Story</title><link>https://example.com/story</link><guid>feed-b</guid></item></channel></rss>"""
+        a = parse_feed(first, "Feed A", "https://a.example/feed.xml")[0]
+        b = parse_feed(second, "Feed B", "https://b.example/feed.xml")[0]
+        self.assertEqual(a["item_key"], b["item_key"])
+
     def test_invalid_xml_is_rejected(self):
         with self.assertRaises(ValueError):
             parse_feed("<not-xml")
