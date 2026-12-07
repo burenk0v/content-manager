@@ -1,6 +1,6 @@
 import unittest
 
-from news_research import clean_html, discover_feed_url, parse_feed, parse_published
+from news_research import DEFAULT_FEEDS, clean_html, discover_feed_url, parse_feed, parse_published
 
 
 class NewsResearchTests(unittest.TestCase):
@@ -52,6 +52,15 @@ class NewsResearchTests(unittest.TestCase):
 
     def test_empty_feed_is_valid_xml_but_contains_no_items(self):
         self.assertEqual(parse_feed("<rss><channel><title>Empty</title></channel></rss>"), [])
+
+
+    def test_pyqa_defaults_use_current_testing_news_not_archived_podcast(self):
+        sources = DEFAULT_FEEDS["pyqa"]
+        self.assertTrue(any(
+            source["url"] == "https://feed.infoq.com/software_testing/news/"
+            for source in sources
+        ))
+        self.assertFalse(any("testandcode_feed.xml" in source["url"] for source in sources))
 
     def test_invalid_xml_is_rejected(self):
         with self.assertRaises(ValueError):
