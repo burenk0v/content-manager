@@ -1,6 +1,9 @@
 import unittest
 
-from news_research import DEFAULT_FEEDS, clean_html, discover_feed_url, parse_feed, parse_published
+from news_research import (
+    DEFAULT_FEEDS, clean_html, discover_feed_url, extract_article_content,
+    parse_feed, parse_published,
+)
 
 
 class NewsResearchTests(unittest.TestCase):
@@ -61,6 +64,44 @@ class NewsResearchTests(unittest.TestCase):
             for source in sources
         ))
         self.assertFalse(any("testandcode_feed.xml" in source["url"] for source in sources))
+
+
+    def test_extract_only_semantic_article_body_and_skip_page_chrome(self):
+        body = " ".join(
+            f"<p>Important source detail {index}: the project changed its behaviour.</p>"
+            for index in range(12)
+        )
+        page = f"""<html><head><meta property="og:title" content="A real article"></head>
+        <body><nav>Navigation and unrelated links</nav>
+        <aside>Recommended stories that must not be included</aside>
+        <article><h1>Article heading</h1><div class="article-body">{body}</div></article>
+        <footer>Subscribe to our newsletter</footer></body></html>"""
+        article = extract_article_content(page)
+        self.assertEqual(article["title"], "A real article")
+        self.assertIn("Important source detail 0", article["text"])
+        self.assertIn("Important source detail 11", article["text"])
+        self.assertNotIn("Navigation", article["text"])
+        self.assertNotIn("Recommended stories", article["text"])
+        self.assertNotIn("newsletter", article["text"].lower())
+        self.assertEqual(article["extraction_method"], "semantic HTML")
+
+    def test_extract_article_body_from_json_ld_when_semantic_markup_is_absent(self):
+        body = " ".join(
+            f"Detailed report paragraph {index} with concrete technical facts."
+            for index in range(10)
+        )
+        page = f'''<html><head><script type="application/ld+json">
+        {{"@type":"NewsArticle","headline":"Structured headline","articleBody":"{body}"}}
+        </script></head><body><nav>Site navigation</nav></body></html>'''
+        article = extract_article_content(page)
+        self.assertEqual(article["title"], "Structured headline")
+        self.assertIn("Detailed report paragraph 0", article["text"])
+        self.assertEqual(article["extraction_method"], "JSON-LD articleBody")
+
+    def test_reject_page_without_a_sufficient_article_body(self):
+        page = "<html><body><nav>Navigation only</nav><main><p>Too short.</p></main></body></html>"
+        with self.assertRaisesRegex(ValueError, "No readable article body"):
+            extract_article_content(page)
 
     def test_invalid_xml_is_rejected(self):
         with self.assertRaises(ValueError):
