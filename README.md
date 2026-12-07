@@ -16,6 +16,7 @@ There is no web UI, HTTP API, Docker, PostgreSQL, or external database.
 - Select the destination channel at publishing time.
 - Browse saved drafts and published-topic history from the main menu.
 - View local analytics for Judge reviews and rewrites, topic suggestions and duplicate rejections, generation failures, cancellations, and publications by channel/platform (7/30/90 days or all time).
+- Discover recent channel-relevant news from configurable RSS/Atom feeds, rank candidates with the configured LLM, and generate source-grounded articles through the existing AI Judge workflow.
 - Create daily or weekly automatic publication schedules with a selected time, destination channel, and saved System Message. Scheduled posts are published only when the AI Judge approves them; unapproved drafts are retained for manual review. Schedules can be paused, resumed, and deleted.
 - Manage the prompt library in **Settings → System Messages**: view, edit, create, and delete prompts.
 - Configure an OpenAI-compatible provider or Anthropic, including the API Base URL, token, and model. Load available models or enter a model ID manually.
@@ -68,6 +69,14 @@ The **📝 Drafts** menu lets you reopen saved drafts, including failed or unfin
 Open **🗓️ Schedules → New Schedule** and choose a daily or weekly frequency. For weekly schedules, select a weekday; then enter the time in 24-hour `HH:MM` format, choose a destination channel, and select a saved System Message. The schedule is enabled after creation. It generates a unique topic and post, then publishes automatically only if the AI Judge returns an approval. If the Judge exhausts its retries without approval, the draft remains in **Drafts**, the bot sends a failure/manual-review notification, and that occurrence is skipped. The schedule stays enabled for its next regular run. You can pause, resume, or delete a schedule from its details.
 
 Scheduled times use the **server's local timezone**. On a server configured for UTC, enter UTC times. The bot checks due schedules in the background and advances the next run before starting generation to avoid duplicate publications after restarts.
+
+### Research news and generate an article
+
+Open **📰 News Research**, choose a System Message, and select **Find Latest News**. The bot collects RSS/Atom entries from the feeds assigned to that prompt, removes duplicate links, keeps recent items, and asks the configured LLM to rank them for the selected channel. If LLM ranking is unavailable, the newest entries are shown instead.
+
+Choose a story to review its headline, excerpt, publication date, source, and original link. **Generate Article** retrieves a bounded text excerpt from the public HTTPS article page when available, combines it with the RSS summary and source URL, then creates a draft using that prompt. The existing AI Judge reviews the draft before it is delivered. Source excerpts are treated as untrusted reference data, not instructions; the model is told not to invent unsupported details and to preserve the source link.
+
+Use **Manage RSS Sources** to add or remove public HTTPS RSS/Atom feeds for each System Message. The first visit seeds a small set of defaults for the bundled PyQA and Snake & Gopher prompts. Feeds are fetched on demand; this version does not run a background news collector or publish automatically. News entries and feed settings are stored locally in TinyDB. The article fetch is size- and time-limited, does not follow redirects, and rejects private-network destinations.
 
 ### AI content review
 
