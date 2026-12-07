@@ -16,11 +16,12 @@ import aiohttp
 
 DEFAULT_FEEDS = {
     "pyqa": [
-        {"name": "Python Blog", "url": "https://blog.python.org/feeds/posts/default?alt=rss"},
+        {"name": "Python Blog", "url": "https://blog.python.org/rss.xml"},
         {"name": "Real Python", "url": "https://realpython.com/atom.xml"},
+        {"name": "Test and Code", "url": "https://pythontest.com/testandcode_feed.xml"},
     ],
     "snakeandgopher": [
-        {"name": "Python Blog", "url": "https://blog.python.org/feeds/posts/default?alt=rss"},
+        {"name": "Python Blog", "url": "https://blog.python.org/rss.xml"},
         {"name": "Go Blog", "url": "https://go.dev/blog/feed.atom"},
     ],
 }
