@@ -1129,7 +1129,7 @@ def news_sources_keyboard(prompt_id):
     for source in sources:
         keyboard.button(
             text="🗑️ " + (source.get("name") or "RSS source")[:48],
-            callback_data=f"nr:d:{source.doc_id}:{prompt_id}",
+            callback_data=f"nr:d:{source.doc_id}",
         )
     keyboard.button(text="➕ Add RSS Source", callback_data=f"nr:a:{prompt_id}")
     keyboard.button(text="⬅️ Back", callback_data=f"nr:p:{prompt_id}")
@@ -2518,7 +2518,7 @@ def linkedin_settings_text():
     status.append("Personal profile: " + ("connected" if get("linkedin_member_access_token") else "not connected"))
     status.append("Company access: " + ("connected" if get("linkedin_org_access_token") else "not connected"))
     return (
-        "🔗 LinkedIn Integration\n\n" + "\n".join(status) +
+        "🔗 LinkedIn Integration\\n\\n" + "\\n".join(status) +
         "\n\nRegister the Redirect URL in your LinkedIn app's Auth settings. " +
         "For a no-server setup, you can use https://oauth.pstmn.io/v1/browser-callback and paste the returned URL here."
     )
@@ -2634,7 +2634,7 @@ async def linkedin_connect(callback, state: FSMContext):
     b.button(text="❌ Cancel", callback_data="linkedin:settings")
     b.adjust(1)
     await callback.message.edit_text(
-        "Authorize Content Manager in LinkedIn. After approval, copy the complete URL from the browser address bar and send it here.\n\n"
+        "Authorize Content Manager in LinkedIn. After approval, copy the complete URL from the browser address bar and send it here.\\n\\n"
         "The URL must contain the authorization code and state. Submit it promptly because authorization codes expire.",
         reply_markup=b.as_markup(),
         parse_mode=None,
@@ -2728,16 +2728,16 @@ async def linkedin_oauth_callback(message, state: FSMContext, bot: Bot):
             raise ValueError("Unknown OAuth connection type.")
         setv("linkedin_oauth_state", "")
         await update_linkedin_oauth_message(
-            bot, state, linkedin_settings_text() + "\n\n" + result
+            bot, state, linkedin_settings_text() + "\\n\\n" + result
         )
     except Exception as error:
         logging.exception("LinkedIn OAuth flow failed")
         await update_linkedin_oauth_message(
             bot,
             state,
-            linkedin_settings_text() + "\n\n❌ LinkedIn connection failed: "
+            linkedin_settings_text() + "\\n\\n❌ LinkedIn connection failed: "
             + str(error)[:900]
-            + "\n\nYou can retry from Settings → LinkedIn Integration.",
+            + "\\n\\nYou can retry from Settings → LinkedIn Integration.",
         )
     finally:
         try:
