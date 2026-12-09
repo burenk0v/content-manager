@@ -380,29 +380,44 @@ async def image_token_begin(callback, state: FSMContext):
 
 
 @dp.message(Form.image_account_id)
-async def image_account_save(message, state: FSMContext):
+async def image_account_save(message, state: FSMContext, bot: Bot):
     value = (message.text or "").strip()
-    if not re.fullmatch(r"[a-fA-F0-9]{32}", value):
-        await message.answer("⚠️ The Cloudflare Account ID must be a 32-character hexadecimal value.")
-        return
-    setv("image_account_id", value)
-    await state.clear()
-    await message.answer("✅ Cloudflare Account ID saved.", reply_markup=image_settings_kb())
-
-
-@dp.message(Form.image_api_token)
-async def image_token_save(message, state: FSMContext):
-    value = (message.text or "").strip()
-    if not value:
-        await message.answer("⚠️ The API Token cannot be empty.")
-        return
-    setv("image_api_token", value)
     try:
         await message.delete()
     except Exception:
-        logging.warning("Could not delete Cloudflare API token message")
+        logging.warning("Could not delete Cloudflare Account ID message")
+    if not re.fullmatch(r"[a-fA-F0-9]{32}", value):
+        updated = await edit_menu(bot, state, "⚠️ The Cloudflare Account ID must be a 32-character hexadecimal value.\n\nSend your Account ID again.", cancel_input_kb())
+        if not updated:
+            await message.answer("⚠️ The Cloudflare Account ID must be a 32-character hexadecimal value.")
+        return
+    setv("image_account_id", value)
+    updated = await edit_menu(bot, state, image_settings_text("✅ Cloudflare Account ID saved."), image_settings_kb())
     await state.clear()
-    await message.answer("✅ Cloudflare API Token saved.", reply_markup=image_settings_kb())
+    if not updated:
+        await message.answer("✅ Cloudflare Account ID saved.", reply_markup=image_settings_kb())
+
+
+@dp.message(Form.image_api_token)
+async def image_token_save(message, state: FSMContext, bot: Bot):
+    value = (message.text or "").strip()
+    try:
+        await message.delete()
+    except Exception:
+        logging.warning("Could not delete Cloudflare API Token message")
+    if not value:
+        updated = await edit_menu(bot, state, "⚠️ The API Token cannot be empty.\n\nSend your API Token again.", cancel_input_kb())
+        if not updated:
+            await message.answer("⚠️ The API Token cannot be empty.")
+        return
+    setv("image_api_token", value)
+    updated = await edit_menu(bot, state, image_settings_text("✅ Cloudflare API Token saved."), image_settings_kb())
+    await state.clear()
+    if not updated:
+        await message.answer("✅ Cloudflare API Token saved.", reply_markup=image_settings_kb())
+
+
+
 
 def setting_page(key):
     labels = {
@@ -2197,8 +2212,6 @@ def cleanup_post_image(post):
 
 
 async def send_draft_preview(message, post_id, content, topic, keyboard, warning=None, old_preview=None, edit=False):
-
-    # Keep ordinary drafts inline; long posts are delivered as Markdown files.
     markdown = f"# {topic.strip() or 'Untitled'}\n\n{content.strip()}\n"
     if warning:
         markdown = f"> ⚠️ {warning}\n\n" + markdown
@@ -2206,22 +2219,48 @@ async def send_draft_preview(message, post_id, content, topic, keyboard, warning
     post = P.get(doc_id=post_id) or {}
     old_image_chat_id = post.get("draft_image_chat_id")
     old_image_message_id = post.get("draft_image_message_id")
-    image_sent = None
+    rendered = markdown_to_telegram_html(content)
+    if warning:
+        rendered = "⚠️ " + html.escape(warning) + "\n\n" + rendered
     image_path = post.get("image_path")
-    if image_path and Path(image_path).is_file():
-        try:
-            image_sent = await message.answer_photo(
-                photo=BufferedInputFile(Path(image_path).read_bytes(), filename=f"article-{post_id}.jpg"),
-                caption="🖼️ " + (topic or "Article illustration")[:900],
-                parse_mode=None,
-            )
-        except Exception:
-            logging.exception("Could not show generated image in draft preview %s", post_id)
+    image_sent = None
+    has_image = bool(image_path and Path(image_path).is_file())
 
-    if len(markdown) <= 3000:
-        rendered = markdown_to_telegram_html(content)
-        if warning:
-            rendered = "⚠️ " + html.escape(warning) + "\n\n" + rendered
+    if has_image:
+        try:
+            image_bytes = Path(image_path).read_bytes()
+            if len(rendered) <= 1024:
+                image_sent = await message.answer_photo(
+                    photo=BufferedInputFile(image_bytes, filename=f"article-{post_id}.jpg"),
+                    caption=rendered, reply_markup=keyboard, parse_mode=ParseMode.HTML,
+                )
+                sent = image_sent
+            else:
+                image_sent = await message.answer_photo(
+                    photo=BufferedInputFile(image_bytes, filename=f"article-{post_id}.jpg")
+                )
+                if len(markdown) <= 3000:
+                    sent = await message.answer(rendered, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+                else:
+                    fd, file_path = tempfile.mkstemp(prefix=f"content-manager-draft-{post_id}-", suffix=".md", dir=DATA)
+                    try:
+                        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as file:
+                            file.write(markdown)
+                        sent = await message.answer_document(
+                            document=FSInputFile(file_path, filename=f"draft-{post_id}.md"),
+                            caption=f"📝 {topic[:180]}\nFull draft attached as a Markdown file.",
+                            reply_markup=keyboard, parse_mode=None,
+                        )
+                    finally:
+                        try:
+                            os.unlink(file_path)
+                        except OSError:
+                            logging.warning("Could not remove temporary Markdown draft file %s", file_path)
+        except Exception:
+            logging.exception("Could not show generated image in draft preview %s; falling back to text", post_id)
+            image_sent = None
+            sent = await message.answer(rendered, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+    elif len(markdown) <= 3000:
         if edit:
             try:
                 sent = await message.edit_text(rendered, reply_markup=keyboard, parse_mode=ParseMode.HTML)
@@ -2237,8 +2276,7 @@ async def send_draft_preview(message, post_id, content, topic, keyboard, warning
             sent = await message.answer_document(
                 document=FSInputFile(file_path, filename=f"draft-{post_id}.md"),
                 caption=f"📝 {topic[:180]}\nFull draft attached as a Markdown file.",
-                reply_markup=keyboard,
-                parse_mode=None,
+                reply_markup=keyboard, parse_mode=None,
             )
         finally:
             try:
@@ -2246,26 +2284,26 @@ async def send_draft_preview(message, post_id, content, topic, keyboard, warning
             except OSError:
                 logging.warning("Could not remove temporary Markdown draft file %s", file_path)
 
-    if old_chat_id and old_message_id and (old_chat_id, old_message_id) != (sent.chat.id, sent.message_id):
+    previous_ids = {
+        (old_chat_id, old_message_id),
+        (message.chat.id, message.message_id) if edit else (None, None),
+        (old_image_chat_id, old_image_message_id),
+    }
+    current_ids = {(sent.chat.id, sent.message_id)}
+    if image_sent:
+        current_ids.add((image_sent.chat.id, image_sent.message_id))
+    for chat_id, message_id in previous_ids:
+        if not chat_id or not message_id or (chat_id, message_id) in current_ids:
+            continue
         try:
-            await message.bot.delete_message(chat_id=old_chat_id, message_id=old_message_id)
+            await message.bot.delete_message(chat_id=chat_id, message_id=message_id)
         except TelegramBadRequest:
-            logging.info("Could not remove previous draft preview %s", old_message_id)
-    elif edit and (message.chat.id, message.message_id) != (sent.chat.id, sent.message_id):
-        try:
-            await message.bot.delete_message(chat_id=message.chat.id, message_id=message.message_id)
-        except TelegramBadRequest:
-            logging.info("Could not remove replaced draft preview message")
+            logging.info("Could not remove previous draft preview %s", message_id)
 
-    if old_image_chat_id and old_image_message_id:
-        try:
-            await message.bot.delete_message(chat_id=old_image_chat_id, message_id=old_image_message_id)
-        except TelegramBadRequest:
-            logging.info("Could not remove previous draft image preview %s", old_image_message_id)
     P.update({
         "draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id,
-        "draft_image_chat_id": image_sent.chat.id if image_sent else None,
-        "draft_image_message_id": image_sent.message_id if image_sent else None,
+        "draft_image_chat_id": image_sent.chat.id if image_sent and image_sent.message_id != sent.message_id else None,
+        "draft_image_message_id": image_sent.message_id if image_sent and image_sent.message_id != sent.message_id else None,
     }, doc_ids=[post_id])
     return sent
 
@@ -2639,9 +2677,7 @@ async def generate_auto_callback(callback, state: FSMContext):
     post_id = P.insert(
         {"topic": "", "content": "", "status": "selecting_prompt", "automatic_topic": True}
     )
-    # Keep the persistent main-menu message intact. The generation flow creates
-    # its own temporary message, which is removed after publishing or cancellation.
-    sent = await callback.message.answer(
+    sent = await callback.message.edit_text(
         "✨ Automatic generation\n\n📄 Choose a System Message:",
         reply_markup=prompt_selection_kb(post_id),
         parse_mode=None,
@@ -2710,6 +2746,10 @@ async def incoming_topic(message):
         {"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id},
         doc_ids=[post_id],
     )
+    try:
+        await message.delete()
+    except Exception:
+        logging.info("Could not delete the submitted topic message %s", message.message_id)
 
 @dp.callback_query(F.data.startswith("dup:"))
 async def duplicate_decision(callback):
@@ -2827,7 +2867,7 @@ async def choose_publish_channel(callback):
         b.button(text="📢 " + channel["name"][:56], callback_data=f"pubto:{post_id}:{channel.doc_id}")
     b.button(text="❌ Cancel", callback_data=f"pubcancel:{post_id}")
     b.adjust(1)
-    await callback.message.answer("📢 Choose a channel to publish to:", reply_markup=b.as_markup())
+    await callback.message.edit_text("📢 Choose a channel to publish to:", reply_markup=b.as_markup(), parse_mode=None)
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("pubcancel:"))
@@ -2850,24 +2890,29 @@ async def publish_generated(callback, bot: Bot):
             published_at = datetime.now(timezone.utc).isoformat()
             history_channel_id = channel.get("chat_id", channel.get("author_urn", "linkedin"))
         else:
-            photo_sent = None
             image_path = post.get("image_path")
+            rendered = markdown_to_telegram_html(post["content"])
             if image_path and Path(image_path).is_file():
                 try:
-                    photo_sent = await bot.send_photo(
-                        channel["chat_id"],
-                        photo=FSInputFile(image_path),
-                        caption="🖼️ " + (post.get("topic") or "Article illustration")[:900],
-                        parse_mode=None,
-                    )
+                    image_bytes = Path(image_path).read_bytes()
+                    if len(rendered) <= 1024:
+                        sent = await bot.send_photo(
+                            channel["chat_id"],
+                            photo=BufferedInputFile(image_bytes, filename=f"article-{post_id}.jpg"),
+                            caption=rendered, parse_mode=ParseMode.HTML,
+                        )
+                    else:
+                        await bot.send_photo(
+                            channel["chat_id"],
+                            photo=BufferedInputFile(image_bytes, filename=f"article-{post_id}.jpg"),
+                        )
+                        sent = await bot.send_message(channel["chat_id"], rendered, parse_mode=ParseMode.HTML)
                 except Exception:
                     logging.exception("Telegram image publication failed; publishing text only")
-            sent = await bot.send_message(
-                channel["chat_id"],
-                markdown_to_telegram_html(post["content"]),
-                parse_mode=ParseMode.HTML,
-            )
-            published_id = photo_sent.message_id if photo_sent else sent.message_id
+                    sent = await bot.send_message(channel["chat_id"], rendered, parse_mode=ParseMode.HTML)
+            else:
+                sent = await bot.send_message(channel["chat_id"], rendered, parse_mode=ParseMode.HTML)
+            published_id = sent.message_id
             published_at = sent.date.isoformat()
             history_channel_id = channel["chat_id"]
         H.insert({"topic": post["topic"], "normalized_topic": normalize_topic(post["topic"]), "content": post["content"], "channel_id": history_channel_id, "channel_name": channel["name"], "published_message_id": published_id, "published_at": published_at})
@@ -3610,24 +3655,29 @@ async def publish_scheduled_post(bot, post_id, schedule, status_message):
         published_at = datetime.now(timezone.utc).isoformat()
         history_channel_id = channel.get("chat_id", channel.get("author_urn", "linkedin"))
     else:
-        photo_sent = None
         image_path = post.get("image_path")
+        rendered = markdown_to_telegram_html(post["content"])
         if image_path and Path(image_path).is_file():
             try:
-                photo_sent = await bot.send_photo(
-                    channel["chat_id"],
-                    photo=FSInputFile(image_path),
-                    caption="🖼️ " + (post.get("topic") or "Article illustration")[:900],
-                    parse_mode=None,
-                )
+                image_bytes = Path(image_path).read_bytes()
+                if len(rendered) <= 1024:
+                    sent = await bot.send_photo(
+                        channel["chat_id"],
+                        photo=BufferedInputFile(image_bytes, filename=f"article-{post_id}.jpg"),
+                        caption=rendered, parse_mode=ParseMode.HTML,
+                    )
+                else:
+                    await bot.send_photo(
+                        channel["chat_id"],
+                        photo=BufferedInputFile(image_bytes, filename=f"article-{post_id}.jpg"),
+                    )
+                    sent = await bot.send_message(channel["chat_id"], rendered, parse_mode=ParseMode.HTML)
             except Exception:
                 logging.exception("Scheduled Telegram image publication failed; publishing text only")
-        sent = await bot.send_message(
-            channel["chat_id"],
-            markdown_to_telegram_html(post["content"]),
-            parse_mode=ParseMode.HTML,
-        )
-        published_id = photo_sent.message_id if photo_sent else sent.message_id
+                sent = await bot.send_message(channel["chat_id"], rendered, parse_mode=ParseMode.HTML)
+        else:
+            sent = await bot.send_message(channel["chat_id"], rendered, parse_mode=ParseMode.HTML)
+        published_id = sent.message_id
         published_at = sent.date.isoformat()
         history_channel_id = channel["chat_id"]
     record_event(A, "published", post=post, channel_name=channel.get("name", schedule.get("channel_name", "Channel")),
