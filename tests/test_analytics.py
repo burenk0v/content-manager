@@ -9,8 +9,11 @@ class AnalyticsTests(unittest.TestCase):
         events = [
             {"event_type": "judge_review", "verdict": "REJECT", "score": 5},
             {"event_type": "judge_review", "verdict": "PASS", "score": 9},
-            {"event_type": "generation_finished", "regenerations": 1, "judge_status": "passed"},
-            {"event_type": "generation_finished", "regenerations": 5, "judge_status": "exhausted"},
+            {"event_type": "generation_started", "run_id": "run-1"},
+            {"event_type": "generation_started", "run_id": "run-2"},
+            {"event_type": "generation_started", "run_id": "run-3"},
+            {"event_type": "generation_finished", "run_id": "run-1", "regenerations": 1, "judge_status": "passed"},
+            {"event_type": "generation_finished", "run_id": "run-2", "regenerations": 5, "judge_status": "exhausted"},
             {"event_type": "published", "platform": "telegram", "channel_name": "QA"},
             {"event_type": "published", "platform": "linkedin", "channel_name": "QA"},
             {"event_type": "topic_suggested", "duplicate": True},
@@ -22,11 +25,22 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual(result["judge_reject"], 2)
         self.assertEqual(result["judge_pass"], 1)
         self.assertEqual(result["judge_rewrite_runs"], 2)
+        self.assertEqual(result["generation_runs_started"], 3)
+        self.assertEqual(result["generation_runs_finished"], 2)
+        self.assertEqual(result["generation_runs_incomplete"], 1)
+        self.assertEqual(result["average_regenerations"], 3.0)
+        self.assertEqual(result["average_score"], 6.0)
         self.assertEqual(result["judge_exhausted"], 1)
         self.assertEqual(result["published"], 2)
         self.assertEqual(result["topics_duplicate"], 2)
         self.assertEqual(result["top_rejection_reasons"][0], ("factual accuracy", 1))
         self.assertEqual(result["channels"]["QA"]["telegram"], 1)
+
+    def test_format_average_score_uses_ten_point_display_scale(self):
+        from analytics import format_average_score
+
+        self.assertEqual(format_average_score(64.2), "6.4/10")
+        self.assertEqual(format_average_score(None), "—")
 
     def test_period_filter(self):
         now = datetime.now(timezone.utc)

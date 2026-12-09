@@ -51,11 +51,11 @@ Adapt the structure to the topic. Do not force every section into every post.
    - 🛠️ for general developer tools and engineering topics.
 2. A short lead explaining the news in one or two sentences.
 3. The key facts or changes in a few short paragraphs or a compact list.
-4. Practical impact: who is affected and what developers may want to try, update, or consider.
+4. Practical impact: mention who is affected and what developers may want to try, update, or consider when the source supports a useful conclusion. Do not invent an action item for a minor announcement.
 5. Limitations, backward compatibility, release status, or other caveats when relevant.
 6. A concise takeaway that does not simply repeat the lead.
 
-Keep minor news items short. Major releases and significant changes may receive a more detailed explanation. Never add length just to fill space.
+Keep minor news items short. Major releases and significant changes may receive a more detailed explanation. Never add length just to fill space. The suggested structure is not a checklist: do not force a caveat, code example, migration advice, or separate takeaway when it adds no material value. A concise factual summary may be the best post for a small update.
 
 ## Telegram formatting
 

@@ -10,6 +10,7 @@ def record_event(table, event_type, *, post=None, **fields):
         "event_type": event_type,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "post_id": fields.pop("post_id", None),
+        "run_id": fields.pop("run_id", None),
         "prompt_id": post.get("prompt_id") or fields.pop("prompt_id", None),
         "prompt_title": post.get("prompt_title") or fields.pop("prompt_title", None),
         "platform": fields.pop("platform", "linkedin" if post.get("prompt_id") == "linkedin" else "telegram"),
@@ -47,6 +48,7 @@ def summarize(events):
     reviews = [e for e in events if e.get("event_type") == "judge_review"]
     passes = sum(e.get("verdict") == "PASS" for e in reviews)
     rejects = sum(e.get("verdict") == "REJECT" for e in reviews)
+    started = [e for e in events if e.get("event_type") == "generation_started"]
     finished = [e for e in events if e.get("event_type") == "generation_finished"]
     rewritten = sum(int(e.get("regenerations") or 0) > 0 for e in finished)
     scores = []
@@ -69,6 +71,9 @@ def summarize(events):
         "telegram_published": sum(e.get("platform") == "telegram" for e in published),
         "linkedin_published": sum(e.get("platform") == "linkedin" for e in published),
         "judge_reviews": len(reviews), "judge_pass": passes, "judge_reject": rejects,
+        "generation_runs_started": len(started),
+        "generation_runs_finished": len(finished),
+        "generation_runs_incomplete": max(0, len(started) - len(finished)),
         "judge_rewrite_runs": rewritten,
         "judge_rewrite_rate": rewritten / len(finished) * 100 if finished else 0.0,
         "average_regenerations": sum(int(e.get("regenerations") or 0) for e in finished) / len(finished) if finished else 0.0,
@@ -82,3 +87,10 @@ def summarize(events):
         "schedule_failures": counts["schedule_failed"],
         "channels": {name: dict(values) for name, values in sorted(channels.items())},
     }
+
+
+def format_average_score(score):
+    """Format the stored 0-100 Judge score on the UI's 0-10 scale."""
+    if score is None:
+        return "—"
+    return f"{float(score) / 10:.1f}/10"
