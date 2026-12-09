@@ -20,7 +20,7 @@ There is no web UI, HTTP API, Docker, PostgreSQL, or external database.
 - Create daily or weekly automatic publication schedules with a selected time, destination channel, and saved System Message. Scheduled posts are published only when the AI Judge approves them; unapproved drafts are retained for manual review. Schedules can be paused, resumed, and deleted.
 - Manage the prompt library in **Settings → System Messages**: view, edit, create, and delete prompts.
 - Configure an OpenAI-compatible provider or Anthropic, including the API Base URL, token, and model. Load available models or enter a model ID manually.
-- Optionally generate square article illustrations for both regular posts and RSS news. Image generation uses a separate OpenAI API key and model under **Settings → Image Generation**; the main article provider can remain OpenAI-compatible or Anthropic. If image generation or upload fails, the article is published without an image.
+- Optionally generate square article illustrations for both regular posts and RSS news. Image generation uses Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`) under **Settings → Image Generation**, with a Cloudflare Account ID and API Token; the main article provider can remain OpenAI-compatible or Anthropic. If image generation or upload fails, the article is published without an image.
 - Manage multiple publishing channels in **Settings → Publishing Channels**.
 - Test the AI provider connection and request a service restart from Telegram.
 - Restrict access through BotFather. The bot processes updates only in private chats.
@@ -30,7 +30,7 @@ There is no web UI, HTTP API, Docker, PostgreSQL, or external database.
 - Debian or Ubuntu with `systemd`.
 - A Telegram bot token from [@BotFather](https://t.me/BotFather).
 - An API token and model for an OpenAI-compatible provider or Anthropic.
-- (Optional) A separate OpenAI API key for article image generation.
+- (Optional) A Cloudflare Account ID and API Token with Workers AI Read and Workers AI Edit permissions for article image generation.
 - Administrator access to each destination Telegram channel, with permission to post messages.
 
 The installer installs Python 3, `python3-venv`, `rsync`, and `sudo` through APT.
@@ -64,7 +64,7 @@ There are two ways to start:
 
 Review the draft and choose **📢 Publish**, **🔄 Regenerate**, or **❌ Cancel**. Publishing asks you to select one of the configured channels. A successful publication is added to the published-topic history and the temporary draft flow is cleaned up.
 
-When **Settings → Image Generation** is enabled and its separate OpenAI API key is configured, the bot creates a small square illustration after the AI Judge review of the final draft. The image is included in Telegram publications and uploaded to LinkedIn when the channel supports it. Image generation or upload errors are non-fatal: the text post is still published.
+When **Settings → Image Generation** is enabled and Cloudflare credentials are configured, the bot creates a square illustration after the AI Judge review of the final draft using Cloudflare Workers AI's `@cf/black-forest-labs/flux-1-schnell` model. The image is included in Telegram publications and uploaded to LinkedIn when the channel supports it. Image generation or upload errors are non-fatal: the text post is still published.
 
 The **📝 Drafts** menu lets you reopen saved drafts, including failed or unfinished generations. The **📚 Published Topics** menu shows publication history. The **📊 Analytics** menu summarizes telemetry collected from this update onward. It stores event metadata only, not post bodies, prompt contents, API tokens, or chat messages. Existing history is not backfilled.
 
