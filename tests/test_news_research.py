@@ -78,6 +78,12 @@ class NewsResearchTests(unittest.TestCase):
         self.assertEqual(parse_feed("<rss><channel><title>Empty</title></channel></rss>"), [])
 
 
+    def test_snake_and_gopher_defaults_cover_python_go_and_general_development(self):
+        urls = {source["url"] for source in DEFAULT_FEEDS["snakeandgopher"]}
+        self.assertIn("https://realpython.com/atom.xml", urls)
+        self.assertIn("https://feed.infoq.com/development/", urls)
+        self.assertIn("https://github.blog/all.atom", urls)
+
     def test_pyqa_defaults_use_current_testing_news_not_archived_podcast(self):
         sources = DEFAULT_FEEDS["pyqa"]
         self.assertTrue(any(
