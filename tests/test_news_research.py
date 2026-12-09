@@ -111,7 +111,7 @@ class NewsResearchTests(unittest.TestCase):
             f"<p>Concrete technical detail {index}: a release changes runtime behaviour and documents compatibility.</p>"
             for index in range(8)
         )
-        page = f"""<html><body><div id="page"><div class="content">{paragraphs}</div></div></body></html>"""
+        page = f"""<html><body><div id="page"><div class="wrapper">{paragraphs}</div></div></body></html>"""
         article = extract_article_content(page)
         self.assertEqual(article["extraction_method"], "heuristic HTML")
         self.assertIn("Concrete technical detail 0", article["text"])
