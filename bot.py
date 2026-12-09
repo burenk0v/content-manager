@@ -2099,12 +2099,97 @@ async def open_saved_draft(callback, bot: Bot):
     await callback.answer()
 
 
+async def generate_article_image(post_id, topic, content):
+    """Generate an optional square illustration; image failures never fail the article."""
+    post = P.get(doc_id=post_id) or {}
+    old_path = post.get("image_path")
+    if old_path:
+        try:
+            Path(old_path).unlink(missing_ok=True)
+        except OSError:
+            logging.warning("Could not remove previous generated image for post %s", post_id)
+    P.update({"image_path": "", "image_generation_error": ""}, doc_ids=[post_id])
+    if not get("image_generation_enabled", False):
+        return None
+    api_key = get("image_api_key")
+    if not api_key:
+        P.update({"image_generation_error": "OpenAI image API key is not configured."}, doc_ids=[post_id])
+        logging.warning("Image generation skipped for post %s: API key is not configured", post_id)
+        return None
+    try:
+        visual_brief = await request_llm(
+            "Create a concise visual brief for a square editorial illustration based on this article. "
+            "Capture its central technical idea, subject, and one or two visual metaphors. "
+            "Do not include text, labels, lettering, logos, watermarks, UI screenshots, or brand marks. "
+            "Return only the visual brief.\n\nARTICLE TITLE:\n" + str(topic)[:500]
+            + "\n\nARTICLE:\n" + str(content)[:7000],
+            max_tokens=350,
+            system_message=(
+                "You are an editorial art director for a professional software engineering publication. "
+                "Write precise image-generation directions, not an article summary. Keep the image visually clear, "
+                "modern, restrained, and suitable as a small square thumbnail."
+            ),
+        )
+        if not visual_brief:
+            raise ValueError("The image visual brief was empty.")
+        image_prompt = (
+            "Create a polished 1:1 square editorial illustration for a software engineering article. "
+            "Use a modern minimalist technical-art direction, clear focal subject, balanced composition, "
+            "subtle depth, crisp shapes, and a restrained professional color palette. "
+            "The image must remain readable as a small thumbnail. No text, letters, numbers, captions, logos, "
+            "watermarks, UI screenshots, borders, or collage panels.\n\nVISUAL BRIEF:\n" + visual_brief[:3000]
+        )
+        async with AsyncOpenAI(api_key=api_key, timeout=120.0, max_retries=0) as client:
+            response = await client.images.generate(
+                model=get("image_model") or "gpt-image-1",
+                prompt=image_prompt,
+                size="1024x1024",
+                quality="low",
+            )
+        encoded = getattr(response.data[0], "b64_json", None) if response.data else None
+        if not encoded:
+            raise ValueError("The image API returned no image data.")
+        image_bytes = base64.b64decode(encoded, validate=True)
+        image_path = IMAGE_DIR / f"post-{post_id}.png"
+        image_path.write_bytes(image_bytes)
+        P.update({"image_path": str(image_path), "image_generation_error": ""}, doc_ids=[post_id])
+        return str(image_path)
+    except Exception as error:
+        logging.exception("Optional image generation failed for post %s", post_id)
+        P.update({"image_path": "", "image_generation_error": str(error)[:500]}, doc_ids=[post_id])
+        return None
+
+
+def cleanup_post_image(post):
+    image_path = (post or {}).get("image_path")
+    if image_path:
+        try:
+            Path(image_path).unlink(missing_ok=True)
+        except OSError:
+            logging.warning("Could not remove generated image file %s", image_path)
+
+
 async def send_draft_preview(message, post_id, content, topic, keyboard, warning=None, old_preview=None, edit=False):
+
     # Keep ordinary drafts inline; long posts are delivered as Markdown files.
     markdown = f"# {topic.strip() or 'Untitled'}\n\n{content.strip()}\n"
     if warning:
         markdown = f"> ⚠️ {warning}\n\n" + markdown
     old_chat_id, old_message_id = old_preview or (None, None)
+    post = P.get(doc_id=post_id) or {}
+    old_image_chat_id = post.get("draft_image_chat_id")
+    old_image_message_id = post.get("draft_image_message_id")
+    image_sent = None
+    image_path = post.get("image_path")
+    if image_path and Path(image_path).is_file():
+        try:
+            image_sent = await message.answer_photo(
+                photo=BufferedInputFile(Path(image_path).read_bytes(), filename=f"article-{post_id}.png"),
+                caption="🖼️ " + (topic or "Article illustration")[:900],
+                parse_mode=None,
+            )
+        except Exception:
+            logging.exception("Could not show generated image in draft preview %s", post_id)
 
     if len(markdown) <= 3000:
         rendered = markdown_to_telegram_html(content)
@@ -2145,7 +2230,16 @@ async def send_draft_preview(message, post_id, content, topic, keyboard, warning
         except TelegramBadRequest:
             logging.info("Could not remove replaced draft preview message")
 
-    P.update({"draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id}, doc_ids=[post_id])
+    if old_image_chat_id and old_image_message_id:
+        try:
+            await message.bot.delete_message(chat_id=old_image_chat_id, message_id=old_image_message_id)
+        except TelegramBadRequest:
+            logging.info("Could not remove previous draft image preview %s", old_image_message_id)
+    P.update({
+        "draft_chat_id": sent.chat.id, "draft_message_id": sent.message_id,
+        "draft_image_chat_id": image_sent.chat.id if image_sent else None,
+        "draft_image_message_id": image_sent.message_id if image_sent else None,
+    }, doc_ids=[post_id])
     return sent
 
 
@@ -2304,6 +2398,7 @@ async def generate_post_for_record(message, post_id, edit=False):
             record_event(A, "generation_finished", post=post, post_id=post_id, run_id=run_id,
                          judge_status="passed", regenerations=regenerations,
                          final_score=review["score"])
+            await generate_article_image(post_id, post["topic"], content)
             P.update({"failure_stage": "delivery"}, doc_ids=[post_id])
             await deliver_generated_post(message, post_id, content, post["topic"], edit=edit)
             return
@@ -2330,6 +2425,7 @@ async def generate_post_for_record(message, post_id, edit=False):
     record_event(A, "generation_finished", post=post, post_id=post_id, run_id=run_id,
                  judge_status="exhausted", regenerations=max_regenerations,
                  final_score=review_history[-1].get("score") if review_history else None)
+    await generate_article_image(post_id, post["topic"], final_content)
     P.update({"failure_stage": "delivery"}, doc_ids=[post_id])
     await deliver_generated_post(message, post_id, final_content, post["topic"], edit=edit, warning=warning)
 
