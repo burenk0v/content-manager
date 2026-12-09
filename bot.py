@@ -2891,11 +2891,15 @@ async def choose_publish_channel(callback):
 
 @dp.callback_query(F.data.startswith("pubcancel:"))
 async def cancel_publish(callback):
-    if callback.message.photo:
-        await callback.message.edit_caption("❌ Publishing cancelled.", parse_mode=None)
-    else:
-        await callback.message.edit_text("❌ Publishing cancelled.", parse_mode=None)
-    await callback.answer()
+    post_id = int(callback.data.rsplit(":", 1)[1])
+    post = P.get(doc_id=post_id)
+    if not post or not post.get("content"):
+        await callback.answer("⚠️ Draft not found.", show_alert=True)
+        return
+    await callback.answer("↩️ Returning to draft…")
+    await deliver_generated_post(
+        callback.message, post_id, post["content"], post.get("topic", ""), edit=True
+    )
 
 @dp.callback_query(F.data.startswith("pubto:"))
 async def publish_generated(callback, bot: Bot):
