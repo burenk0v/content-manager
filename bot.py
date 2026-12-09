@@ -32,7 +32,8 @@ from tinydb import TinyDB, Query
 from linkedin_formatting import linkedin_plain_text
 from scheduling import next_run_at, WEEKDAYS, judge_approved_for_auto_publish
 from analytics import record_event, filtered_events, summarize, format_average_score
-from news_ranking import parse_news_ranking_response\nfrom news_research import collect_news, validate_feed_url, fetch_article_excerpt, DEFAULT_FEEDS
+from news_ranking import parse_news_ranking_response
+from news_research import collect_news, validate_feed_url, fetch_article_excerpt, DEFAULT_FEEDS
 from judge_response import parse_judge_response as parse_judge_json
 from generation_feedback import build_regeneration_prompt
 
