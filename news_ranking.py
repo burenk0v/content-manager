@@ -31,7 +31,7 @@ def parse_news_ranking_response(raw, candidate_count):
     for value in values:
         if isinstance(value, dict):
             value = value.get("index")
-        if isinstance(value, str) and re.fullmatch(r"\\d+", value.strip()):
+        if isinstance(value, str) and re.fullmatch(r"\d+", value.strip()):
             value = int(value.strip())
         if isinstance(value, int) and not isinstance(value, bool):
             parsed.append(value)
