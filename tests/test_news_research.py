@@ -17,6 +17,7 @@ class NewsResearchTests(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["title"], "Python & Go")
         self.assertEqual(items[0]["summary"], "Useful release notes")
+        self.assertEqual(items[0]["full_content"], "")
         self.assertEqual(items[0]["url"], "https://example.com/post")
         self.assertEqual(items[0]["source_name"], "Example")
         self.assertTrue(items[0]["item_key"])
@@ -31,6 +32,15 @@ class NewsResearchTests(unittest.TestCase):
         first = """<rss><channel><item><title>Story</title><link>https://example.com/story?utm_source=a</link></item></channel></rss>"""
         second = """<rss><channel><item><title>Story</title><link>https://example.com/story?utm_source=b</link></item></channel></rss>"""
         self.assertEqual(parse_feed(first)[0]["item_key"], parse_feed(second)[0]["item_key"])
+
+    def test_parse_rss_full_content_for_article_fallback(self):
+        body = " ".join(f"Full article detail {index} with technical facts." for index in range(20))
+        feed = f"""<rss><channel><item><title>Full story</title>
+        <link>https://example.com/full</link><content:encoded xmlns:content="urn:content">{body}</content:encoded>
+        </item></channel></rss>"""
+        item = parse_feed(feed)[0]
+        self.assertGreater(len(item["full_content"]), 350)
+        self.assertIn("Full article detail 19", item["full_content"])
 
     def test_parse_atom_link_and_date(self):
         feed = """<feed xmlns="http://www.w3.org/2005/Atom"><entry>
