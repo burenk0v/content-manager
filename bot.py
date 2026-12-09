@@ -352,7 +352,7 @@ def image_settings_kb():
 
 def image_settings_input_kb():
     b = InlineKeyboardBuilder()
-    b.button(text="❌ Cancel", callback_data="nav:cancel")
+    b.button(text="❌ Cancel", callback_data="images:settings")
     return b.as_markup()
 
 
