@@ -90,7 +90,7 @@ def load_prompt_presets():
     if not PROMPTS_DIR.is_dir():
         return presets
     for path in sorted(PROMPTS_DIR.glob("*.md")):
-        if path.stem == "judge":
+        if path.stem in {"judge", "image_generation"}:
             continue
         try:
             raw = path.read_text(encoding="utf-8").strip()
@@ -2155,44 +2155,26 @@ async def generate_article_image(post_id, topic, content):
         logging.warning("Image generation skipped for post %s: Cloudflare credentials are not configured", post_id)
         return None
     try:
-        visual_brief = await request_llm(
-            "Develop one specific, visually memorable scene for a square editorial illustration based on this article. "
-            "Identify the single most important technical idea, then express it through ONE dominant subject and ONE "
-            "coherent visual metaphor. Describe concrete visible objects, their relationship, setting, materials, "
-            "camera angle, lighting, depth, and a restrained color palette. The scene must communicate the idea "
-            "without relying on labels or explanatory symbols. Avoid lists of unrelated objects, icon collections, "
-            "flowcharts, diagrams, arrows, dashboards, UI mockups, and abstract concepts that cannot be depicted. "
-            "Do not request text, letters, numbers, logos, watermarks, or brand marks. "
-            "Return only the visual brief.\n\nARTICLE TITLE:\n" + str(topic)[:500]
+        image_prompt_system_path = PROMPTS_DIR / "image_generation.md"
+        if not image_prompt_system_path.is_file():
+            raise FileNotFoundError("The dedicated image-generation prompt is missing.")
+        image_prompt_system = image_prompt_system_path.read_text(encoding="utf-8").strip()
+        if not image_prompt_system:
+            raise ValueError("The dedicated image-generation prompt is empty.")
+
+        image_prompt = await request_llm(
+            "Create the final image-generation prompt for the article below. "
+            "Base the visual on the article's actual subject and technical details. "
+            "Do not write an article summary or explain your choices.\n\n"
+            "ARTICLE TITLE:\n" + str(topic)[:500]
             + "\n\nARTICLE:\n" + str(content)[:7000],
-            max_tokens=420,
-            system_message=(
-                "You are a senior art director creating premium editorial cover art for a respected software "
-                "engineering magazine. Translate technical ideas into a single striking visual scene, not an "
-                "infographic or a collection of symbols. Be concrete and selective: one focal subject, one visual "
-                "metaphor, one coherent environment. Specify composition, camera, materials, lighting, and color. "
-                "Favor visual storytelling and strong silhouettes over generic technology iconography. "
-                "Never invent technical details that are not supported by the article."
-            ),
+            max_tokens=520,
+            system_message=image_prompt_system,
         )
-        if not visual_brief:
-            raise ValueError("The image visual brief was empty.")
-        image_prompt = (
-            "Create premium editorial cover art for a professional software engineering publication. "
-            "Square 1:1 composition. Use a sophisticated, cinematic digital-illustration style with carefully "
-            "rendered materials, crisp geometry, dimensional lighting, subtle atmospheric depth, and polished "
-            "professional art direction. Avoid generic flat clipart and simplistic iconography. "
-            "Build ONE coherent scene around ONE dominant focal subject; the subject should occupy roughly "
-            "65-75 percent of the image area and remain immediately recognizable at thumbnail size. "
-            "Use a deliberate camera angle, clear foreground/midground/background separation, rich but restrained "
-            "colors, controlled highlights, and a background that supports the story without leaving large empty "
-            "areas or competing with the subject. Communicate the article's core idea through a single memorable "
-            "visual metaphor, not through a diagram. "
-            "Do not create flowcharts, arrows, icon grids, collages, multiple disconnected objects, UI mockups, "
-            "screenshots, flat presentation slides, or infographic layouts. "
-            "No text, letters, numbers, captions, logos, watermarks, borders, or signatures. "
-            "Visual direction: " + str(visual_brief).strip()[:1400]
-        )
+        image_prompt = str(image_prompt or "").strip()
+        if len(image_prompt) < 80:
+            raise ValueError("The dedicated image prompt was empty or too short.")
+        image_prompt = image_prompt[:2200]
         endpoint = (
             "https://api.cloudflare.com/client/v4/accounts/"
             + account_id + "/ai/run/@cf/black-forest-labs/flux-1-schnell"
