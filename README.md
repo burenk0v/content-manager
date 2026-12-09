@@ -30,7 +30,7 @@ There is no web UI, HTTP API, Docker, PostgreSQL, or external database.
 - Debian or Ubuntu with `systemd`.
 - A Telegram bot token from [@BotFather](https://t.me/BotFather).
 - An API token and model for an OpenAI-compatible provider or Anthropic.
-- (Optional) A Cloudflare Account ID and API Token with Workers AI Read and Workers AI Edit permissions for article image generation.
+- (Optional) A Cloudflare Account ID and API Token with Workers AI Read and Workers AI Edit permissions for article image generation. Cloudflare Workers AI currently includes a free allocation of 10,000 Neurons per day; requests can fail after the daily quota is exhausted.
 - Administrator access to each destination Telegram channel, with permission to post messages.
 
 The installer installs Python 3, `python3-venv`, `rsync`, and `sudo` through APT.
