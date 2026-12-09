@@ -34,7 +34,7 @@ class NewsResearchTests(unittest.TestCase):
         self.assertEqual(parse_feed(first)[0]["item_key"], parse_feed(second)[0]["item_key"])
 
     def test_parse_rss_full_content_for_article_fallback(self):
-        body = " ".join(f"Full article detail {index} with technical facts." for index in range(20))
+        body = " ".join(f"Full article detail {index} with concrete technical facts and implementation context." for index in range(30))
         feed = f"""<rss><channel><item><title>Full story</title>
         <link>https://example.com/full</link><content:encoded xmlns:content="urn:content">{body}</content:encoded>
         </item></channel></rss>"""
