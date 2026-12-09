@@ -44,7 +44,7 @@ Create one thoughtful LinkedIn post from the supplied topic, news item, or sourc
 
 ## Suggested structure
 
-Adapt to the subject; do not force every element into every post.
+Adapt to the subject; do not force every element into every post. This is a menu of possible elements, not a checklist: a concise post with one clear insight is preferable to padding it with context, technical detail, implications, and a closing question that the topic does not need.
 
 1. Opening hook: one or two sentences with the main development or engineering insight.
 2. Context: what changed and why the change exists.
