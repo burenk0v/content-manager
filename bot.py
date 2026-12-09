@@ -37,6 +37,7 @@ from news_ranking import parse_news_ranking_response
 from news_research import collect_news, validate_feed_url, fetch_article_excerpt, DEFAULT_FEEDS
 from judge_response import parse_judge_response as parse_judge_json
 from generation_feedback import build_regeneration_prompt
+from llm_retry import retry_async
 
 logging.basicConfig(level=logging.INFO)
 BOT_TOKEN = os.environ["BOT_TOKEN"]
@@ -896,55 +897,6 @@ async def model_save(message, state: FSMContext, bot: Bot):
     await save_setting(message, state, "model", "Model", bot)
 
 
-def is_retryable_llm_error(error):
-    """Return True only for transient provider/network failures."""
-    status_code = getattr(error, "status_code", None)
-    if status_code is None:
-        response = getattr(error, "response", None)
-        status_code = getattr(response, "status_code", None)
-
-    if status_code is not None:
-        try:
-            status_code = int(status_code)
-        except (TypeError, ValueError):
-            status_code = None
-
-    if status_code in {408, 409, 425, 429} or (
-        status_code is not None and 500 <= status_code <= 599
-    ):
-        return True
-
-    # Some OpenAI-compatible gateways incorrectly return HTTP 400 for
-    # temporary upstream failures. Retry only when the response explicitly
-    # identifies the failure as temporary/unavailable.
-    details = " ".join(
-        str(value) for value in (
-            error,
-            getattr(error, "body", ""),
-            getattr(error, "message", ""),
-        ) if value
-    ).lower()
-    if status_code == 400 and any(marker in details for marker in (
-        "upstream_unavailable",
-        "upstream unavailable",
-        "model temporarily unavailable",
-        "temporarily unavailable",
-        "overloaded_error",
-        "service temporarily unavailable",
-    )):
-        return True
-
-    if status_code is not None:
-        return False
-
-    error_name = type(error).__name__.lower()
-    return (
-        isinstance(error, (asyncio.TimeoutError, TimeoutError, ConnectionError, OSError))
-        or "timeout" in error_name
-        or "connection" in error_name
-    )
-
-
 async def request_llm(user_prompt, max_tokens=1024, system_message=None):
     provider = get("provider", "openai")
     api_key, model_id = get("api_key"), get("model")
@@ -954,55 +906,45 @@ async def request_llm(user_prompt, max_tokens=1024, system_message=None):
     if not api_key or not model_id:
         raise ValueError("⚙️ Configure the API token and model in Settings first.")
 
-    retry_delays = (2, 5, 10)
-    for attempt in range(len(retry_delays) + 1):
-        try:
-            if provider == "anthropic":
-                async with AsyncAnthropic(
-                    api_key=api_key, base_url=base_url, timeout=120.0, max_retries=0
-                ) as client:
-                    params = {
-                        "model": model_id,
-                        "max_tokens": max_tokens,
-                        "messages": [{"role": "user", "content": user_prompt}],
-                    }
-                    if system_message:
-                        params["system"] = system_message
-                    response = await client.messages.create(**params)
-                return "".join(
-                    block.text for block in response.content
-                    if getattr(block, "type", None) == "text"
-                ).strip()
-
-            async with AsyncOpenAI(
+    async def call_provider():
+        if provider == "anthropic":
+            async with AsyncAnthropic(
                 api_key=api_key, base_url=base_url, timeout=120.0, max_retries=0
             ) as client:
-                messages = []
+                params = {
+                    "model": model_id,
+                    "max_tokens": max_tokens,
+                    "messages": [{"role": "user", "content": user_prompt}],
+                }
                 if system_message:
-                    messages.append({"role": "system", "content": system_message})
-                messages.append({"role": "user", "content": user_prompt})
-                response = await client.chat.completions.create(
-                    model=model_id, messages=messages, max_tokens=max_tokens
-                )
-            content = response.choices[0].message.content
-            if isinstance(content, str):
-                return content.strip()
-            if isinstance(content, list):
-                return "".join(
-                    part.get("text", "") if isinstance(part, dict) else getattr(part, "text", "")
-                    for part in content
-                ).strip()
-            return ""
-        except Exception as error:
-            if attempt >= len(retry_delays) or not is_retryable_llm_error(error):
-                raise
-            delay = retry_delays[attempt]
-            logging.warning(
-                "Transient LLM provider error (%s, attempt %s/%s); retrying in %ss: %s",
-                type(error).__name__, attempt + 1, len(retry_delays) + 1,
-                delay, str(error)[:300],
+                    params["system"] = system_message
+                response = await client.messages.create(**params)
+            return "".join(
+                block.text for block in response.content
+                if getattr(block, "type", None) == "text"
+            ).strip()
+
+        async with AsyncOpenAI(
+            api_key=api_key, base_url=base_url, timeout=120.0, max_retries=0
+        ) as client:
+            messages = []
+            if system_message:
+                messages.append({"role": "system", "content": system_message})
+            messages.append({"role": "user", "content": user_prompt})
+            response = await client.chat.completions.create(
+                model=model_id, messages=messages, max_tokens=max_tokens
             )
-            await asyncio.sleep(delay)
+        content = response.choices[0].message.content
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            return "".join(
+                part.get("text", "") if isinstance(part, dict) else getattr(part, "text", "")
+                for part in content
+            ).strip()
+        return ""
+
+    return await retry_async(call_provider)
 
 
 async def show_models(callback):
