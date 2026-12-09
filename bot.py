@@ -350,6 +350,11 @@ def image_settings_kb():
     b.adjust(1)
     return b.as_markup()
 
+def image_settings_input_kb():
+    b = InlineKeyboardBuilder()
+    b.button(text="❌ Cancel", callback_data="nav:cancel")
+    return b.as_markup()
+
 
 @dp.callback_query(F.data == "images:settings")
 async def image_settings(callback, state: FSMContext):
@@ -387,7 +392,7 @@ async def image_account_save(message, state: FSMContext, bot: Bot):
     except Exception:
         logging.warning("Could not delete Cloudflare Account ID message")
     if not re.fullmatch(r"[a-fA-F0-9]{32}", value):
-        updated = await edit_menu(bot, state, "⚠️ The Cloudflare Account ID must be a 32-character hexadecimal value.\n\nSend your Account ID again.", cancel_input_kb())
+        updated = await edit_menu(bot, state, "⚠️ The Cloudflare Account ID must be a 32-character hexadecimal value.\n\nSend your Account ID again.", image_settings_input_kb())
         if not updated:
             await message.answer("⚠️ The Cloudflare Account ID must be a 32-character hexadecimal value.")
         return
@@ -406,7 +411,7 @@ async def image_token_save(message, state: FSMContext, bot: Bot):
     except Exception:
         logging.warning("Could not delete Cloudflare API Token message")
     if not value:
-        updated = await edit_menu(bot, state, "⚠️ The API Token cannot be empty.\n\nSend your API Token again.", cancel_input_kb())
+        updated = await edit_menu(bot, state, "⚠️ The API Token cannot be empty.\n\nSend your API Token again.", image_settings_input_kb())
         if not updated:
             await message.answer("⚠️ The API Token cannot be empty.")
         return
@@ -2239,23 +2244,7 @@ async def send_draft_preview(message, post_id, content, topic, keyboard, warning
                 image_sent = await message.answer_photo(
                     photo=BufferedInputFile(image_bytes, filename=f"article-{post_id}.jpg")
                 )
-                if len(markdown) <= 3000:
-                    sent = await message.answer(rendered, reply_markup=keyboard, parse_mode=ParseMode.HTML)
-                else:
-                    fd, file_path = tempfile.mkstemp(prefix=f"content-manager-draft-{post_id}-", suffix=".md", dir=DATA)
-                    try:
-                        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as file:
-                            file.write(markdown)
-                        sent = await message.answer_document(
-                            document=FSInputFile(file_path, filename=f"draft-{post_id}.md"),
-                            caption=f"📝 {topic[:180]}\nFull draft attached as a Markdown file.",
-                            reply_markup=keyboard, parse_mode=None,
-                        )
-                    finally:
-                        try:
-                            os.unlink(file_path)
-                        except OSError:
-                            logging.warning("Could not remove temporary Markdown draft file %s", file_path)
+                sent = await message.answer(rendered, reply_markup=keyboard, parse_mode=ParseMode.HTML)
         except Exception:
             logging.exception("Could not show generated image in draft preview %s; falling back to text", post_id)
             image_sent = None
