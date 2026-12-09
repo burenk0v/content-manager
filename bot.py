@@ -30,7 +30,7 @@ from anthropic import AsyncAnthropic
 from tinydb import TinyDB, Query
 from linkedin_formatting import linkedin_plain_text
 from scheduling import next_run_at, WEEKDAYS, judge_approved_for_auto_publish
-from analytics import record_event, filtered_events, summarize
+from analytics import record_event, filtered_events, summarize, format_average_score
 from news_research import collect_news, validate_feed_url, fetch_article_excerpt, DEFAULT_FEEDS
 from judge_response import parse_judge_response as parse_judge_json
 from generation_feedback import build_regeneration_prompt
@@ -1559,7 +1559,7 @@ async def news_generate_article(callback):
 def analytics_text(period="30d"):
     stats = summarize(filtered_events(A.all(), period))
     label = {"7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", "all": "All time"}.get(period, "Last 30 days")
-    score = "—" if stats["average_score"] is None else f'{stats["average_score"] / 10:.1f}/10'
+    score = format_average_score(stats["average_score"])
     lines = [
         f"📊 Analytics · {label}", "",
         f'📢 Published: {stats["published"]} (Telegram {stats["telegram_published"]} · LinkedIn {stats["linkedin_published"]})',
