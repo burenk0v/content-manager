@@ -36,6 +36,12 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual(result["top_rejection_reasons"][0], ("factual accuracy", 1))
         self.assertEqual(result["channels"]["QA"]["telegram"], 1)
 
+    def test_format_average_score_uses_ten_point_display_scale(self):
+        from analytics import format_average_score
+
+        self.assertEqual(format_average_score(64.2), "6.4/10")
+        self.assertEqual(format_average_score(None), "—")
+
     def test_period_filter(self):
         now = datetime.now(timezone.utc)
         events = [
