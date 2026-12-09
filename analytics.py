@@ -66,6 +66,8 @@ def summarize(events):
                                 for reason in event.get("reasons", []) if reason)
     duplicate_rejections = sum(bool(e.get("duplicate")) for e in topics) + counts["duplicate_topic_rejected"]
     published = [e for e in events if e.get("event_type") == "published"]
+    news_collections = [e for e in events if e.get("event_type") == "news_collection_finished"]
+    news_items_found = sum(int(e.get("items_found") or 0) for e in news_collections)
     return {
         "published": len(published),
         "telegram_published": sum(e.get("platform") == "telegram" for e in published),
@@ -85,6 +87,13 @@ def summarize(events):
         "drafts_cancelled": counts["draft_cancelled"],
         "generation_failures": counts["generation_failed"],
         "schedule_failures": counts["schedule_failed"],
+        "news_collections": len(news_collections),
+        "news_items_found": news_items_found,
+        "news_feed_failures": counts["news_feed_failed"],
+        "news_ranking_failures": counts["news_ranking_failed"],
+        "news_extraction_failures": counts["news_article_extraction_failed"],
+        "news_articles_generated": counts["news_article_generated"],
+        "news_article_generation_failures": counts["news_article_generation_failed"],
         "channels": {name: dict(values) for name, values in sorted(channels.items())},
     }
 
