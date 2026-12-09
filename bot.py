@@ -2615,6 +2615,12 @@ async def publish_generated(callback, bot: Bot):
                     chat_id,
                 )
         await callback.answer("✅ Published successfully.")
+        await bot.send_message(
+            chat_id=callback.message.chat.id,
+            text="🏠 Main Menu",
+            reply_markup=main_kb(),
+            parse_mode=None,
+        )
     except Exception as error:
         logging.exception("Publishing generated post failed")
         await callback.answer("❌ Publishing failed. Check the service logs.", show_alert=True)
