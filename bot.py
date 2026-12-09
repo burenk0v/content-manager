@@ -2,6 +2,7 @@ import asyncio
 import difflib
 import logging
 import json
+import html
 import os
 import re
 import shutil
@@ -1558,7 +1559,7 @@ async def news_generate_article(callback):
         logging.exception("News article generation failed")
         record_event(A, "generation_failed", post=P.get(doc_id=post_id) or {}, error_type=type(error).__name__)
         NI.update({"selected_at": ""}, doc_ids=[item_id])
-        P.update({"status": "failed"}, doc_ids=[post_id])
+        P.update({"status": "failed", "failure_reason": str(error)[:1000]}, doc_ids=[post_id])
         await callback.message.edit_text(
             "❌ Article generation failed: " + escape_md(str(error)[:900]),
             reply_markup=main_kb(), parse_mode=None,
@@ -1810,15 +1811,19 @@ async def open_saved_draft(callback, bot: Bot):
     keyboard.adjust(2, 1)
 
     if post.get("content"):
+        failure_reason = str(post.get("failure_reason") or "").strip()
+        warning = ("Previous generation failed: " + failure_reason[:700]) if failure_reason else None
         sent = await send_draft_preview(
             callback.message, post_id, post["content"], post.get("topic", "Untitled"),
-            keyboard.as_markup(),
+            keyboard.as_markup(), warning=warning,
             old_preview=(post.get("draft_chat_id"), post.get("draft_message_id")),
         )
     else:
+        reason = str(post.get("failure_reason") or "No error details were saved.").strip()
         rendered = (
             f"❌ Generation failed\n\n*{escape_md(post.get('topic', 'Untitled'))}*"
-            "\n\nThis draft has no content yet. You can try generating it again."
+            "\n\nReason: " + escape_md(reason[:900])
+            + "\n\nYou can try generating it again."
         )
         chat_id, message_id = post.get("draft_chat_id"), post.get("draft_message_id")
         sent = None
@@ -1848,7 +1853,7 @@ async def send_draft_preview(message, post_id, content, topic, keyboard, warning
     if len(markdown) <= 3000:
         rendered = markdown_to_telegram_html(content)
         if warning:
-            rendered = "⚠️ " + warning + "\n\n" + rendered
+            rendered = "⚠️ " + html.escape(warning) + "\n\n" + rendered
         if edit:
             try:
                 sent = await message.edit_text(rendered, reply_markup=keyboard, parse_mode=ParseMode.HTML)
@@ -1999,7 +2004,7 @@ async def generate_post_for_record(message, post_id, edit=False):
     max_regenerations = 5
     review_history = list(post.get("judge_review_history", []))
     P.update({"attempts": attempts, "judge_regenerations": 0, "judge_feedback_history": feedback_history,
-              "judge_status": "generating", "status": "generating"}, doc_ids=[post_id])
+              "judge_status": "generating", "status": "generating", "failure_reason": ""}, doc_ids=[post_id])
     run_id = secrets.token_hex(8)
     P.update({"generation_run_id": run_id}, doc_ids=[post_id])
     record_event(A, "generation_started", post=post, post_id=post_id, run_id=run_id)
@@ -2035,7 +2040,7 @@ async def generate_post_for_record(message, post_id, edit=False):
                 "judge_status": "passed", "judge_score": review["score"],
                 "judge_regenerations": regenerations,
                 "judge_feedback_history": feedback_history,
-                "judge_review_history": review_history
+                "judge_review_history": review_history, "failure_reason": ""
             }, doc_ids=[post_id])
             record_event(A, "generation_finished", post=post, post_id=post_id, run_id=run_id,
                          judge_status="passed", regenerations=regenerations,
@@ -2072,7 +2077,7 @@ async def generate_automatic_post(message, post_id, edit=True):
     if not post or not post.get("system_message"):
         raise ValueError("The selected System Message is no longer available.")
 
-    P.update({"status": "generating_topic"}, doc_ids=[post_id])
+    P.update({"status": "generating_topic", "failure_reason": ""}, doc_ids=[post_id])
     duplicate = None
     for attempt in range(5):
         prompt = (
@@ -2106,7 +2111,7 @@ async def generate_automatic_post(message, post_id, edit=True):
         record_event(A, "topic_suggested", post=post, duplicate=bool(duplicate), attempt=attempt + 1)
         if not duplicate:
             P.update(
-                {"topic": topic, "status": "draft", "topic_attempts": attempt + 1},
+                {"topic": topic, "status": "draft", "topic_attempts": attempt + 1, "failure_reason": ""},
                 doc_ids=[post_id],
             )
             await generate_post_for_record(message, post_id, edit=edit)
@@ -2152,6 +2157,7 @@ async def continue_after_prompt_selection(callback, post_id, system_message, pro
             P.update(
                 {
                     "status": "failed",
+                    "failure_reason": str(error)[:1000],
                     "draft_chat_id": callback.message.chat.id,
                     "draft_message_id": callback.message.message_id,
                 },
@@ -2205,6 +2211,7 @@ async def continue_after_prompt_selection(callback, post_id, system_message, pro
         P.update(
             {
                 "status": "failed",
+                "failure_reason": str(error)[:1000],
                 "draft_chat_id": callback.message.chat.id,
                 "draft_message_id": callback.message.message_id,
             },
@@ -2341,7 +2348,7 @@ async def duplicate_decision(callback):
     except Exception as error:
         logging.exception("Confirmed duplicate generation failed")
         record_event(A, "generation_failed", post=P.get(doc_id=post_id), error_type=type(error).__name__)
-        P.update({"status": "failed"}, doc_ids=[post_id])
+        P.update({"status": "failed", "failure_reason": str(error)[:1000]}, doc_ids=[post_id])
         await callback.message.answer("❌ Generation failed: " + escape_md(str(error)[:1000]))
 
 @dp.callback_query(F.data.startswith("draft:cancel:"))
@@ -2408,7 +2415,7 @@ async def regenerate_post(callback):
     except Exception as error:
         logging.exception("Post regeneration failed")
         record_event(A, "generation_failed", post=P.get(doc_id=post_id), error_type=type(error).__name__)
-        P.update({"status": "failed"}, doc_ids=[post_id])
+        P.update({"status": "failed", "failure_reason": str(error)[:1000]}, doc_ids=[post_id])
         await callback.message.answer("❌ Regeneration failed: " + escape_md(str(error)[:1000]))
 
 @dp.callback_query(F.data.startswith("pub:"))
@@ -3250,7 +3257,10 @@ async def schedule_worker(bot):
                         failed_post = P.get(doc_id=post_id)
                         if failed_post:
                             P.update(
-                                {"status": "draft" if failed_post.get("content") else "failed"},
+                                {
+                                    "status": "draft" if failed_post.get("content") else "failed",
+                                    "failure_reason": str(error)[:1000],
+                                },
                                 doc_ids=[post_id],
                             )
                     record_event(A, "schedule_failed", post=P.get(doc_id=post_id) if post_id is not None else {},
