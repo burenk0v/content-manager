@@ -51,7 +51,7 @@ class NewsResearchTests(unittest.TestCase):
         self.assertEqual(item["summary"], "Tools & libraries")
 
     def test_parse_feed_reports_xml_error_location(self):
-        with self.assertRaisesRegex(ValueError, r"line \\d+, column \\d+"):
+        with self.assertRaisesRegex(ValueError, r"line \d+, column \d+"):
             parse_feed("<rss><channel><item><title>Broken</channel></rss>")
 
     def test_parse_atom_link_and_date(self):
