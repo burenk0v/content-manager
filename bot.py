@@ -254,8 +254,8 @@ class Form(StatesGroup):
     linkedin_org_id = State()
     schedule_time = State()
     news_source_url = State()
-    image_api_key = State()
-    image_model = State()
+    image_account_id = State()
+    image_api_token = State()
 
 
 MODEL_CACHE = []
@@ -325,14 +325,16 @@ def settings_kb():
 
 def image_settings_text(extra=None):
     enabled = bool(get("image_generation_enabled", False))
-    key = get("image_api_key") or ""
-    key_label = key[:3] + "••••" + key[-3:] if len(key) > 8 else ("set" if key else "not set")
+    account_id = get("image_account_id") or ""
+    token = get("image_api_token") or ""
+    token_label = token[:3] + "••••" + token[-3:] if len(token) > 8 else ("set" if token else "not set")
     lines = [
         "🖼️ Image Generation",
         "Status: " + ("enabled" if enabled else "disabled"),
-        "OpenAI API key: " + key_label,
-        "Model: " + (get("image_model") or "gpt-image-1"),
-        "Images are generated after the AI Judge review. If image generation fails, the text is still published.",
+        "Cloudflare Account ID: " + (account_id or "not set"),
+        "Cloudflare API Token: " + token_label,
+        "Model: @cf/black-forest-labs/flux-1-schnell",
+        "Images are generated after the AI Judge review. If image generation fails or the free quota is exhausted, the text is still published.",
     ]
     if extra:
         lines.extend(["", extra])
@@ -342,8 +344,8 @@ def image_settings_text(extra=None):
 def image_settings_kb():
     b = InlineKeyboardBuilder()
     b.button(text="🟢 Disable Image Generation" if get("image_generation_enabled", False) else "⚪ Enable Image Generation", callback_data="images:toggle")
-    b.button(text="🔑 Set OpenAI API Key", callback_data="images:key")
-    b.button(text="🤖 Set Image Model", callback_data="images:model")
+    b.button(text="🆔 Set Cloudflare Account ID", callback_data="images:account")
+    b.button(text="🔑 Set Cloudflare API Token", callback_data="images:token")
     b.button(text="⬅️ Back to Settings", callback_data="nav:settings")
     b.adjust(1)
     return b.as_markup()
@@ -361,46 +363,46 @@ async def image_settings(callback, state: FSMContext):
 async def toggle_image_generation(callback):
     enabled = not bool(get("image_generation_enabled", False))
     setv("image_generation_enabled", enabled)
-    note = " Add an OpenAI API key to generate images." if enabled and not get("image_api_key") else ""
+    missing = not get("image_account_id") or not get("image_api_token")
+    note = " Configure the Cloudflare Account ID and API Token to generate images." if enabled and missing else ""
     await callback.message.edit_text(image_settings_text("Image generation " + ("enabled." if enabled else "disabled.") + note), reply_markup=image_settings_kb(), parse_mode=None)
     await callback.answer("🖼️ Image generation " + ("enabled." if enabled else "disabled."))
 
 
-@dp.callback_query(F.data == "images:key")
-async def image_key_begin(callback, state: FSMContext):
-    await begin_input(callback, state, Form.image_api_key, "🔑 Send the OpenAI API key used only for image generation. Your message will be deleted where possible.")
+@dp.callback_query(F.data == "images:account")
+async def image_account_begin(callback, state: FSMContext):
+    await begin_input(callback, state, Form.image_account_id, "🆔 Send your Cloudflare Account ID.")
 
 
-@dp.callback_query(F.data == "images:model")
-async def image_model_begin(callback, state: FSMContext):
-    await begin_input(callback, state, Form.image_model, "🤖 Send the OpenAI image model ID (default: gpt-image-1).")
+@dp.callback_query(F.data == "images:token")
+async def image_token_begin(callback, state: FSMContext):
+    await begin_input(callback, state, Form.image_api_token, "🔑 Send a Cloudflare API Token with Workers AI Read and Workers AI Edit permissions. Your message will be deleted where possible.")
 
 
-@dp.message(Form.image_api_key)
-async def image_key_save(message, state: FSMContext):
+@dp.message(Form.image_account_id)
+async def image_account_save(message, state: FSMContext):
+    value = (message.text or "").strip()
+    if not re.fullmatch(r"[a-fA-F0-9]{32}", value):
+        await message.answer("⚠️ The Cloudflare Account ID must be a 32-character hexadecimal value.")
+        return
+    setv("image_account_id", value)
+    await state.clear()
+    await message.answer("✅ Cloudflare Account ID saved.", reply_markup=image_settings_kb())
+
+
+@dp.message(Form.image_api_token)
+async def image_token_save(message, state: FSMContext):
     value = (message.text or "").strip()
     if not value:
-        await message.answer("⚠️ The API key cannot be empty.")
+        await message.answer("⚠️ The API Token cannot be empty.")
         return
-    setv("image_api_key", value)
+    setv("image_api_token", value)
     try:
         await message.delete()
     except Exception:
-        logging.warning("Could not delete image API key message")
+        logging.warning("Could not delete Cloudflare API token message")
     await state.clear()
-    await message.answer("✅ Image generation API key saved.", reply_markup=image_settings_kb())
-
-
-@dp.message(Form.image_model)
-async def image_model_save(message, state: FSMContext):
-    value = (message.text or "").strip()
-    if not value:
-        await message.answer("⚠️ The image model cannot be empty.")
-        return
-    setv("image_model", value)
-    await state.clear()
-    await message.answer("✅ Image model saved.", reply_markup=image_settings_kb())
-
+    await message.answer("✅ Cloudflare API Token saved.", reply_markup=image_settings_kb())
 
 def setting_page(key):
     labels = {
@@ -2100,7 +2102,7 @@ async def open_saved_draft(callback, bot: Bot):
 
 
 async def generate_article_image(post_id, topic, content):
-    """Generate an optional square illustration; image failures never fail the article."""
+    """Generate an optional square illustration with Cloudflare Workers AI."""
     post = P.get(doc_id=post_id) or {}
     old_path = post.get("image_path")
     if old_path:
@@ -2111,10 +2113,11 @@ async def generate_article_image(post_id, topic, content):
     P.update({"image_path": "", "image_generation_error": ""}, doc_ids=[post_id])
     if not get("image_generation_enabled", False):
         return None
-    api_key = get("image_api_key")
-    if not api_key:
-        P.update({"image_generation_error": "OpenAI image API key is not configured."}, doc_ids=[post_id])
-        logging.warning("Image generation skipped for post %s: API key is not configured", post_id)
+    account_id = get("image_account_id")
+    api_token = get("image_api_token")
+    if not account_id or not api_token:
+        P.update({"image_generation_error": "Cloudflare Account ID or API Token is not configured."}, doc_ids=[post_id])
+        logging.warning("Image generation skipped for post %s: Cloudflare credentials are not configured", post_id)
         return None
     try:
         visual_brief = await request_llm(
@@ -2133,32 +2136,56 @@ async def generate_article_image(post_id, topic, content):
         if not visual_brief:
             raise ValueError("The image visual brief was empty.")
         image_prompt = (
-            "Create a polished 1:1 square editorial illustration for a software engineering article. "
+            "Create a polished square editorial illustration for a software engineering article. "
             "Use a modern minimalist technical-art direction, clear focal subject, balanced composition, "
             "subtle depth, crisp shapes, and a restrained professional color palette. "
-            "The image must remain readable as a small thumbnail. No text, letters, numbers, captions, logos, "
-            "watermarks, UI screenshots, borders, or collage panels.\n\nVISUAL BRIEF:\n" + visual_brief[:3000]
+            "Make it readable as a small thumbnail. No text, letters, numbers, captions, logos, "
+            "watermarks, UI screenshots, borders, or collage panels. Visual concept: "
+            + str(visual_brief).strip()[:1100]
         )
-        async with AsyncOpenAI(api_key=api_key, timeout=120.0, max_retries=0) as client:
-            response = await client.images.generate(
-                model=get("image_model") or "gpt-image-1",
-                prompt=image_prompt,
-                size="1024x1024",
-                quality="low",
-            )
-        encoded = getattr(response.data[0], "b64_json", None) if response.data else None
+        endpoint = (
+            "https://api.cloudflare.com/client/v4/accounts/"
+            + account_id + "/ai/run/@cf/black-forest-labs/flux-1-schnell"
+        )
+        timeout = aiohttp.ClientTimeout(total=180, connect=15)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(
+                endpoint,
+                headers={
+                    "Authorization": "Bearer " + api_token,
+                    "Content-Type": "application/json",
+                },
+                json={"prompt": image_prompt, "steps": 4},
+            ) as response:
+                response_body = await response.text()
+                try:
+                    payload = json.loads(response_body)
+                except json.JSONDecodeError as error:
+                    raise RuntimeError(
+                        f"Cloudflare Workers AI returned invalid JSON (HTTP {response.status})."
+                    ) from error
+                if response.status != 200 or not payload.get("success", True):
+                    errors = payload.get("errors") or []
+                    detail = "; ".join(
+                        str(item.get("message", item)) for item in errors[:3]
+                    ) or response_body[:500]
+                    raise RuntimeError(
+                        f"Cloudflare Workers AI returned HTTP {response.status}: {detail}"
+                    )
+        encoded = (payload.get("result") or {}).get("image")
         if not encoded:
-            raise ValueError("The image API returned no image data.")
+            raise ValueError("Cloudflare Workers AI returned no image data.")
         image_bytes = base64.b64decode(encoded, validate=True)
-        image_path = IMAGE_DIR / f"post-{post_id}.png"
+        if not image_bytes:
+            raise ValueError("Cloudflare Workers AI returned an empty image.")
+        image_path = IMAGE_DIR / f"post-{post_id}.jpg"
         image_path.write_bytes(image_bytes)
         P.update({"image_path": str(image_path), "image_generation_error": ""}, doc_ids=[post_id])
         return str(image_path)
     except Exception as error:
-        logging.exception("Optional image generation failed for post %s", post_id)
+        logging.exception("Optional Cloudflare image generation failed for post %s", post_id)
         P.update({"image_path": "", "image_generation_error": str(error)[:500]}, doc_ids=[post_id])
         return None
-
 
 def cleanup_post_image(post):
     image_path = (post or {}).get("image_path")
@@ -2184,7 +2211,7 @@ async def send_draft_preview(message, post_id, content, topic, keyboard, warning
     if image_path and Path(image_path).is_file():
         try:
             image_sent = await message.answer_photo(
-                photo=BufferedInputFile(Path(image_path).read_bytes(), filename=f"article-{post_id}.png"),
+                photo=BufferedInputFile(Path(image_path).read_bytes(), filename=f"article-{post_id}.jpg"),
                 caption="🖼️ " + (topic or "Article illustration")[:900],
                 parse_mode=None,
             )
