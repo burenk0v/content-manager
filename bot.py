@@ -2729,6 +2729,12 @@ async def cancel_draft(callback, bot: Bot):
             await bot.delete_message(chat_id=post["draft_chat_id"], message_id=post["draft_message_id"])
         except TelegramBadRequest:
             pass
+    if post.get("draft_image_chat_id") and post.get("draft_image_message_id"):
+        try:
+            await bot.delete_message(chat_id=post["draft_image_chat_id"], message_id=post["draft_image_message_id"])
+        except TelegramBadRequest:
+            pass
+    cleanup_post_image(post)
     if post.get("source_chat_id") and post.get("source_message_id"):
         try:
             await bot.delete_message(
@@ -2812,17 +2818,29 @@ async def publish_generated(callback, bot: Bot):
         return
     try:
         if channel.get("platform") == "linkedin":
-            result_id = await publish_to_linkedin(channel, post["content"])
+            result_id = await publish_to_linkedin(channel, post["content"], post.get("image_path"))
             published_id = result_id or "published"
             published_at = datetime.now(timezone.utc).isoformat()
             history_channel_id = channel.get("chat_id", channel.get("author_urn", "linkedin"))
         else:
+            photo_sent = None
+            image_path = post.get("image_path")
+            if image_path and Path(image_path).is_file():
+                try:
+                    photo_sent = await bot.send_photo(
+                        channel["chat_id"],
+                        photo=FSInputFile(image_path),
+                        caption="🖼️ " + (post.get("topic") or "Article illustration")[:900],
+                        parse_mode=None,
+                    )
+                except Exception:
+                    logging.exception("Telegram image publication failed; publishing text only")
             sent = await bot.send_message(
                 channel["chat_id"],
                 markdown_to_telegram_html(post["content"]),
                 parse_mode=ParseMode.HTML,
             )
-            published_id = sent.message_id
+            published_id = photo_sent.message_id if photo_sent else sent.message_id
             published_at = sent.date.isoformat()
             history_channel_id = channel["chat_id"]
         H.insert({"topic": post["topic"], "normalized_topic": normalize_topic(post["topic"]), "content": post["content"], "channel_id": history_channel_id, "channel_name": channel["name"], "published_message_id": published_id, "published_at": published_at})
@@ -2830,12 +2848,15 @@ async def publish_generated(callback, bot: Bot):
                      platform=channel.get("platform", "telegram"), scheduled=False)
         # The publication is now safely stored in history; remove the transient draft.
         P.remove(doc_ids=[post_id])
+        cleanup_post_image(post)
 
         messages_to_delete = [
             (callback.message.chat.id, callback.message.message_id),
         ]
         if post.get("draft_chat_id") and post.get("draft_message_id"):
             messages_to_delete.append((post["draft_chat_id"], post["draft_message_id"]))
+        if post.get("draft_image_chat_id") and post.get("draft_image_message_id"):
+            messages_to_delete.append((post["draft_image_chat_id"], post["draft_image_message_id"]))
         if post.get("source_chat_id") and post.get("source_message_id"):
             messages_to_delete.append((post["source_chat_id"], post["source_message_id"]))
 
@@ -2895,7 +2916,37 @@ def linkedin_access_token(channel):
     return token
 
 
-async def publish_to_linkedin(channel, markdown):
+async def upload_linkedin_image(channel, image_path):
+    token = linkedin_access_token(channel)
+    timeout = aiohttp.ClientTimeout(total=60)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(
+            "https://api.linkedin.com/rest/images?action=initializeUpload",
+            headers=linkedin_headers(token),
+            json={"initializeUploadRequest": {"owner": channel["author_urn"]}},
+        ) as response:
+            body = await response.text()
+            if response.status not in (200, 201):
+                raise RuntimeError(f"LinkedIn image initialization returned HTTP {response.status}: {body[:500]}")
+            data = json.loads(body)
+        value = data.get("value", {})
+        upload_url = value.get("uploadUrl")
+        image_urn = value.get("image")
+        if not upload_url or not image_urn:
+            raise ValueError("LinkedIn did not return an image upload URL and image URN.")
+        image_bytes = Path(image_path).read_bytes()
+        async with session.put(
+            upload_url,
+            data=image_bytes,
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/octet-stream"},
+        ) as response:
+            if response.status not in (200, 201):
+                body = await response.text()
+                raise RuntimeError(f"LinkedIn image upload returned HTTP {response.status}: {body[:500]}")
+        return image_urn
+
+
+async def publish_to_linkedin(channel, markdown, image_path=None):
     token = linkedin_access_token(channel)
     commentary = linkedin_plain_text(markdown)
     if not commentary:
@@ -2912,6 +2963,12 @@ async def publish_to_linkedin(channel, markdown):
         "lifecycleState": "PUBLISHED",
         "isReshareDisabledByAuthor": False,
     }
+    if image_path and Path(image_path).is_file():
+        try:
+            image_urn = await upload_linkedin_image(channel, image_path)
+            payload["content"] = {"media": {"title": "Article illustration", "id": image_urn}}
+        except Exception:
+            logging.exception("LinkedIn image upload failed; publishing the post without an image")
     timeout = aiohttp.ClientTimeout(total=45)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async with session.post(
@@ -3521,17 +3578,29 @@ async def publish_scheduled_post(bot, post_id, schedule, status_message):
             "and was not published automatically."
         )
     if channel.get("platform") == "linkedin":
-        result_id = await publish_to_linkedin(channel, post["content"])
+        result_id = await publish_to_linkedin(channel, post["content"], post.get("image_path"))
         published_id = result_id or "published"
         published_at = datetime.now(timezone.utc).isoformat()
         history_channel_id = channel.get("chat_id", channel.get("author_urn", "linkedin"))
     else:
+        photo_sent = None
+        image_path = post.get("image_path")
+        if image_path and Path(image_path).is_file():
+            try:
+                photo_sent = await bot.send_photo(
+                    channel["chat_id"],
+                    photo=FSInputFile(image_path),
+                    caption="🖼️ " + (post.get("topic") or "Article illustration")[:900],
+                    parse_mode=None,
+                )
+            except Exception:
+                logging.exception("Scheduled Telegram image publication failed; publishing text only")
         sent = await bot.send_message(
             channel["chat_id"],
             markdown_to_telegram_html(post["content"]),
             parse_mode=ParseMode.HTML,
         )
-        published_id = sent.message_id
+        published_id = photo_sent.message_id if photo_sent else sent.message_id
         published_at = sent.date.isoformat()
         history_channel_id = channel["chat_id"]
     record_event(A, "published", post=post, channel_name=channel.get("name", schedule.get("channel_name", "Channel")),
@@ -3554,6 +3623,14 @@ async def publish_scheduled_post(bot, post_id, schedule, status_message):
         "last_error": "",
     }, doc_ids=[schedule.doc_id])
     P.remove(doc_ids=[post_id])
+    cleanup_post_image(post)
+    preview_image_chat_id = post.get("draft_image_chat_id")
+    preview_image_message_id = post.get("draft_image_message_id")
+    if preview_image_chat_id and preview_image_message_id:
+        try:
+            await bot.delete_message(chat_id=preview_image_chat_id, message_id=preview_image_message_id)
+        except Exception:
+            pass
     preview_chat_id = post.get("draft_chat_id")
     preview_message_id = post.get("draft_message_id")
     if preview_chat_id and preview_message_id:
