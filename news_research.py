@@ -1,6 +1,7 @@
 """RSS/Atom collection helpers for the local News Research workflow."""
 import asyncio
 import hashlib
+import difflib
 import json
 import html
 import ipaddress
@@ -10,7 +11,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
-from urllib.parse import urlparse, urljoin
+from urllib.parse import urlparse, urljoin, urlunparse, parse_qsl, urlencode
 
 import aiohttp
 
@@ -23,7 +24,10 @@ DEFAULT_FEEDS = {
     ],
     "snakeandgopher": [
         {"name": "Python Blog", "url": "https://blog.python.org/rss.xml"},
+        {"name": "Real Python", "url": "https://realpython.com/atom.xml"},
         {"name": "Go Blog", "url": "https://go.dev/blog/feed.atom"},
+        {"name": "InfoQ Development", "url": "https://feed.infoq.com/development/"},
+        {"name": "GitHub Blog", "url": "https://github.blog/all.atom"},
     ],
 }
 
@@ -66,8 +70,10 @@ def _local_name(tag):
 
 def _child_text(element, names):
     for child in element.iter():
-        if _local_name(child.tag) in names and child.text and child.text.strip():
-            return child.text.strip()
+        if _local_name(child.tag) in names:
+            value = "".join(child.itertext()).strip()
+            if value:
+                return value
     return ""
 
 
@@ -97,6 +103,28 @@ def parse_published(value):
     return parsed.astimezone(timezone.utc).isoformat()
 
 
+def canonical_article_url(url):
+    """Normalize tracking parameters and fragments for stable cross-feed deduplication."""
+    parsed = urlparse((url or "").strip())
+    if not parsed.scheme or not parsed.netloc:
+        return (url or "").strip().rstrip("/")
+    tracking_prefixes = ("utm_", "mc_", "pk_")
+    tracking_names = {"fbclid", "gclid", "ref", "source"}
+    query = sorted(
+        (key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+        if key.lower() not in {"fbclid", "gclid"}
+        and not key.lower().startswith(tracking_prefixes)
+    )
+    normalized = parsed._replace(
+        scheme=parsed.scheme.lower(),
+        netloc=parsed.netloc.lower(),
+        path=parsed.path.rstrip("/") or "/",
+        query=urlencode(query, doseq=True),
+        fragment="",
+    )
+    return urlunparse(normalized)
+
+
 def parse_feed(xml_text, source_name="", source_url=""):
     try:
         root = ET.fromstring(xml_text)
@@ -109,6 +137,14 @@ def parse_feed(xml_text, source_name="", source_url=""):
         title = _child_text(entry, {"title"})
         link = _link(entry) or _child_text(entry, {"link"})
         summary = _child_text(entry, {"encoded", "description", "summary", "content"})
+        full_content = ""
+        for child in entry.iter():
+            if child is not entry and _local_name(child.tag) in {"encoded", "content"}:
+                candidate = clean_html("".join(child.itertext()), limit=24000)
+                if len(candidate) > len(full_content):
+                    full_content = candidate
+        if len(full_content) < 1200:
+            full_content = ""
         published = _child_text(entry, {"pubdate", "published", "updated", "date", "created"})
         if not title or not link:
             continue
@@ -120,11 +156,12 @@ def parse_feed(xml_text, source_name="", source_url=""):
             "title": clean_html(title, 300),
             "url": link,
             "summary": clean_html(summary),
+            "full_content": full_content,
             "published_at": parse_published(published),
             "source_name": source_name or source_url,
             "source_url": source_url,
             "guid": identity[:500],
-            "item_key": hashlib.sha256(link.rstrip("/").encode("utf-8")).hexdigest(),
+            "item_key": hashlib.sha256(canonical_article_url(link).encode("utf-8")).hexdigest(),
         })
     return result
 
@@ -183,7 +220,7 @@ def discover_feed_url(html_text, page_url):
     return ""
 
 
-async def _read_public_url(session, url, *, max_bytes, timeout):
+async def _read_public_url(session, url, *, max_bytes, timeout, resource_label="resource"):
     """Fetch with validated, manually-followed redirects to prevent SSRF."""
     current = await validate_feed_url(url)
     for redirect_count in range(4):
@@ -200,7 +237,7 @@ async def _read_public_url(session, url, *, max_bytes, timeout):
                 continue
             if response.status != 200:
                 raise ValueError(
-                    f"Feed returned HTTP {response.status} "
+                    f"{resource_label.capitalize()} returned HTTP {response.status} "
                     f"({response.headers.get('Content-Type', 'unknown content type')})."
                 )
             body = await response.content.read(max_bytes + 1)
@@ -208,7 +245,11 @@ async def _read_public_url(session, url, *, max_bytes, timeout):
                 raise ValueError(f"The response exceeds the {max_bytes // 1_000_000} MB safety limit.")
             charset = response.charset or "utf-8"
             content_type = response.headers.get("Content-Type", "").lower()
-            return body.decode(charset, errors="replace"), current, content_type
+            try:
+                decoded = body.decode(charset, errors="replace")
+            except LookupError:
+                decoded = body.decode("utf-8", errors="replace")
+            return decoded, current, content_type
     raise ValueError("Could not fetch the feed.")
 
 
@@ -219,7 +260,7 @@ async def fetch_feed(session, source):
     for attempt in range(2):
         try:
             body, final_url, content_type = await _read_public_url(
-                session, url, max_bytes=2_000_000, timeout=timeout
+                session, url, max_bytes=2_000_000, timeout=timeout, resource_label="feed"
             )
             try:
                 items = parse_feed(body, source.get("name") or urlparse(final_url).netloc, final_url)
@@ -237,7 +278,7 @@ async def fetch_feed(session, source):
                     detail += ")"
                     raise ValueError(str(parse_error) + detail) from parse_error
                 body, final_url, content_type = await _read_public_url(
-                    session, discovered, max_bytes=2_000_000, timeout=timeout
+                    session, discovered, max_bytes=2_000_000, timeout=timeout, resource_label="discovered feed"
                 )
                 items = parse_feed(
                     body, source.get("name") or urlparse(final_url).netloc, final_url
@@ -284,7 +325,30 @@ async def collect_news(sources):
         key=lambda item: item.get("published_at") or "",
         reverse=True,
     )
-    return items[:80], errors
+    deduplicated = []
+    for item in items:
+        normalized_title = re.sub(r"[^a-z0-9]+", " ", item.get("title", "").lower()).strip()
+        duplicate = next(
+            (
+                existing for existing in deduplicated
+                if normalized_title
+                and difflib.SequenceMatcher(
+                    None,
+                    normalized_title,
+                    re.sub(r"[^a-z0-9]+", " ", existing.get("title", "").lower()).strip(),
+                ).ratio() >= 0.94
+            ),
+            None,
+        )
+        if duplicate:
+            alternate_sources = set(duplicate.get("also_seen_in", []))
+            alternate_sources.add(item.get("source_name", ""))
+            duplicate["also_seen_in"] = sorted(value for value in alternate_sources if value)
+            if len(item.get("summary", "")) > len(duplicate.get("summary", "")):
+                duplicate["summary"] = item["summary"]
+        else:
+            deduplicated.append(item)
+    return deduplicated[:80], errors
 
 
 
@@ -440,6 +504,41 @@ def _article_nodes(root):
     return found
 
 
+def _fallback_article_nodes(root):
+    """Find a substantial paragraph-rich container when publishers omit semantic markup."""
+    found = []
+
+    def walk_nodes(node):
+        for child in node["children"]:
+            if isinstance(child, str):
+                continue
+            yield child
+            yield from walk_nodes(child)
+
+    def walk(node):
+        if isinstance(node, str):
+            return
+        tag = node["tag"]
+        if tag in _ARTICLE_SKIP_TAGS:
+            return
+        attrs = node["attrs"]
+        hints = " ".join((attrs.get("id", ""), attrs.get("class", ""))).lower()
+        if any(hint in hints for hint in _ARTICLE_SKIP_HINTS):
+            return
+        if tag in {"div", "section", "body"}:
+            text = _node_text(node)
+            paragraph_count = sum(1 for child in walk_nodes(node) if child["tag"] == "p")
+            if len(text) >= ARTICLE_MIN_TEXT_CHARS and paragraph_count >= 2:
+                score = paragraph_count * 10 + min(len(text) // 100, 100)
+                found.append((score, len(text), text))
+        for child in node["children"]:
+            walk(child)
+
+    walk(root)
+    found.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return found
+
+
 def _article_body_from_json_ld(documents):
     def visit(value):
         if isinstance(value, dict):
@@ -479,11 +578,15 @@ def extract_article_content(html_text):
 
     json_body, json_title = _article_body_from_json_ld(parser.json_ld)
     candidates = _article_nodes(parser.root)
+    extraction_method = "semantic HTML"
+    if not candidates:
+        candidates = _fallback_article_nodes(parser.root)
+        extraction_method = "heuristic HTML"
     if candidates:
         # Prefer semantic article containers, then the most complete body at that level.
         candidates.sort(key=lambda item: (item[0], min(item[1], ARTICLE_MAX_TEXT_CHARS)), reverse=True)
         body = candidates[0][2]
-        method = "semantic HTML"
+        method = extraction_method
     elif json_body:
         body = clean_html(json_body, limit=ARTICLE_MAX_TEXT_CHARS)
         method = "JSON-LD articleBody"
@@ -535,7 +638,7 @@ async def fetch_article_excerpt(url):
     }
     async with aiohttp.ClientSession(headers=headers) as session:
         body, final_url, content_type = await _read_public_url(
-            session, url, max_bytes=2_000_000, timeout=timeout
+            session, url, max_bytes=2_000_000, timeout=timeout, resource_label="article page"
         )
     if "html" not in content_type and "<html" not in body[:1000].lower():
         raise ValueError(f"The source URL did not return an HTML article ({content_type or 'unknown content type'}).")

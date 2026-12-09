@@ -2,7 +2,7 @@ import unittest
 
 from news_research import (
     DEFAULT_FEEDS, clean_html, discover_feed_url, extract_article_content,
-    parse_feed, parse_published,
+    canonical_article_url, parse_feed, parse_published,
 )
 
 
@@ -17,9 +17,30 @@ class NewsResearchTests(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["title"], "Python & Go")
         self.assertEqual(items[0]["summary"], "Useful release notes")
+        self.assertEqual(items[0]["full_content"], "")
         self.assertEqual(items[0]["url"], "https://example.com/post")
         self.assertEqual(items[0]["source_name"], "Example")
         self.assertTrue(items[0]["item_key"])
+
+    def test_canonical_url_removes_tracking_parameters_and_fragment(self):
+        self.assertEqual(
+            canonical_article_url("https://EXAMPLE.com/story/?utm_source=rss&fbclid=abc#top"),
+            "https://example.com/story",
+        )
+
+    def test_different_tracking_urls_share_the_same_item_key(self):
+        first = """<rss><channel><item><title>Story</title><link>https://example.com/story?utm_source=a</link></item></channel></rss>"""
+        second = """<rss><channel><item><title>Story</title><link>https://example.com/story?utm_source=b</link></item></channel></rss>"""
+        self.assertEqual(parse_feed(first)[0]["item_key"], parse_feed(second)[0]["item_key"])
+
+    def test_parse_rss_full_content_for_article_fallback(self):
+        body = " ".join(f"Full article detail {index} with concrete technical facts and implementation context." for index in range(30))
+        feed = f"""<rss><channel><item><title>Full story</title>
+        <link>https://example.com/full</link><content:encoded xmlns:content="urn:content">{body}</content:encoded>
+        </item></channel></rss>"""
+        item = parse_feed(feed)[0]
+        self.assertGreater(len(item["full_content"]), 350)
+        self.assertIn("Full article detail 19", item["full_content"])
 
     def test_parse_atom_link_and_date(self):
         feed = """<feed xmlns="http://www.w3.org/2005/Atom"><entry>
@@ -57,6 +78,12 @@ class NewsResearchTests(unittest.TestCase):
         self.assertEqual(parse_feed("<rss><channel><title>Empty</title></channel></rss>"), [])
 
 
+    def test_snake_and_gopher_defaults_cover_python_go_and_general_development(self):
+        urls = {source["url"] for source in DEFAULT_FEEDS["snakeandgopher"]}
+        self.assertIn("https://realpython.com/atom.xml", urls)
+        self.assertIn("https://feed.infoq.com/development/", urls)
+        self.assertIn("https://github.blog/all.atom", urls)
+
     def test_pyqa_defaults_use_current_testing_news_not_archived_podcast(self):
         sources = DEFAULT_FEEDS["pyqa"]
         self.assertTrue(any(
@@ -84,6 +111,17 @@ class NewsResearchTests(unittest.TestCase):
         self.assertNotIn("Recommended stories", article["text"])
         self.assertNotIn("newsletter", article["text"].lower())
         self.assertEqual(article["extraction_method"], "semantic HTML")
+
+    def test_extract_article_body_from_generic_paragraph_container(self):
+        paragraphs = "".join(
+            f"<p>Concrete technical detail {index}: a release changes runtime behaviour and documents compatibility.</p>"
+            for index in range(8)
+        )
+        page = f"""<html><body><div id="page"><div class="wrapper">{paragraphs}</div></div></body></html>"""
+        article = extract_article_content(page)
+        self.assertEqual(article["extraction_method"], "heuristic HTML")
+        self.assertIn("Concrete technical detail 0", article["text"])
+        self.assertIn("Concrete technical detail 7", article["text"])
 
     def test_extract_article_body_from_json_ld_when_semantic_markup_is_absent(self):
         body = " ".join(
