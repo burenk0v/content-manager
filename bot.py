@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import difflib
 import logging
 import json
@@ -23,7 +24,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.filters import StateFilter
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import Message, CallbackQuery, FSInputFile
+from aiogram.types import Message, CallbackQuery, FSInputFile, BufferedInputFile
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from openai import AsyncOpenAI
@@ -41,6 +42,8 @@ logging.basicConfig(level=logging.INFO)
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 DATA = Path(os.getenv("DATA_DIR", "/var/lib/content-manager"))
 DATA.mkdir(parents=True, exist_ok=True)
+IMAGE_DIR = DATA / "images"
+IMAGE_DIR.mkdir(parents=True, exist_ok=True)
 BUNDLED_PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 PROMPTS_DIR = DATA / "prompts"
 PROMPTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -251,6 +254,8 @@ class Form(StatesGroup):
     linkedin_org_id = State()
     schedule_time = State()
     news_source_url = State()
+    image_api_key = State()
+    image_model = State()
 
 
 MODEL_CACHE = []
@@ -310,11 +315,91 @@ def settings_kb():
     b.button(text="📄 System Messages", callback_data="prompts:list")
     b.button(text="📢 Publishing Channels", callback_data="channels")
     b.button(text="🔗 LinkedIn Integration", callback_data="linkedin:settings")
+    b.button(text="🖼️ Image Generation", callback_data="images:settings")
     b.button(text="🧪 Test LLM Connection", callback_data="test_llm")
     b.button(text="🔄 Restart Service", callback_data="service:restart")
     b.button(text="🏠 Main Menu", callback_data="home")
-    b.adjust(1, 2, 2, 1, 1, 1, 1)
+    b.adjust(1, 2, 2, 1, 1, 1, 1, 1)
     return b.as_markup()
+
+
+def image_settings_text(extra=None):
+    enabled = bool(get("image_generation_enabled", False))
+    key = get("image_api_key") or ""
+    key_label = key[:3] + "••••" + key[-3:] if len(key) > 8 else ("set" if key else "not set")
+    lines = [
+        "🖼️ Image Generation",
+        "Status: " + ("enabled" if enabled else "disabled"),
+        "OpenAI API key: " + key_label,
+        "Model: " + (get("image_model") or "gpt-image-1"),
+        "Images are generated after the AI Judge approves an article. If image generation fails, the text is still published.",
+    ]
+    if extra:
+        lines.extend(["", extra])
+    return "\n".join(lines)
+
+
+def image_settings_kb():
+    b = InlineKeyboardBuilder()
+    b.button(text="🟢 Disable Image Generation" if get("image_generation_enabled", False) else "⚪ Enable Image Generation", callback_data="images:toggle")
+    b.button(text="🔑 Set OpenAI API Key", callback_data="images:key")
+    b.button(text="🤖 Set Image Model", callback_data="images:model")
+    b.button(text="⬅️ Back to Settings", callback_data="nav:settings")
+    b.adjust(1)
+    return b.as_markup()
+
+
+@dp.callback_query(F.data == "images:settings")
+async def image_settings(callback, state: FSMContext):
+    await state.clear()
+    await state.update_data(menu_message_id=callback.message.message_id, menu_chat_id=callback.message.chat.id)
+    await callback.message.edit_text(image_settings_text(), reply_markup=image_settings_kb(), parse_mode=None)
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "images:toggle")
+async def toggle_image_generation(callback):
+    enabled = not bool(get("image_generation_enabled", False))
+    setv("image_generation_enabled", enabled)
+    note = " Add an OpenAI API key to generate images." if enabled and not get("image_api_key") else ""
+    await callback.message.edit_text(image_settings_text("Image generation " + ("enabled." if enabled else "disabled.") + note), reply_markup=image_settings_kb(), parse_mode=None)
+    await callback.answer("🖼️ Image generation " + ("enabled." if enabled else "disabled."))
+
+
+@dp.callback_query(F.data == "images:key")
+async def image_key_begin(callback, state: FSMContext):
+    await begin_input(callback, state, Form.image_api_key, "🔑 Send the OpenAI API key used only for image generation. Your message will be deleted where possible.")
+
+
+@dp.callback_query(F.data == "images:model")
+async def image_model_begin(callback, state: FSMContext):
+    await begin_input(callback, state, Form.image_model, "🤖 Send the OpenAI image model ID (default: gpt-image-1).")
+
+
+@dp.message(Form.image_api_key)
+async def image_key_save(message, state: FSMContext):
+    value = (message.text or "").strip()
+    if not value:
+        await message.answer("⚠️ The API key cannot be empty.")
+        return
+    setv("image_api_key", value)
+    try:
+        await message.delete()
+    except Exception:
+        logging.warning("Could not delete image API key message")
+    await state.clear()
+    await message.answer("✅ Image generation API key saved.", reply_markup=image_settings_kb())
+
+
+@dp.message(Form.image_model)
+async def image_model_save(message, state: FSMContext):
+    value = (message.text or "").strip()
+    if not value:
+        await message.answer("⚠️ The image model cannot be empty.")
+        return
+    setv("image_model", value)
+    await state.clear()
+    await message.answer("✅ Image model saved.", reply_markup=image_settings_kb())
 
 
 def setting_page(key):
