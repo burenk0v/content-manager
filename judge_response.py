@@ -9,13 +9,14 @@ def parse_judge_response(raw):
     if not value:
         raise ValueError("Judge returned an empty response.")
 
-    # Accept plain JSON or a single Markdown code fence.
+    # Accept plain JSON or a fenced JSON object, including a short preamble.
     fence = chr(96) * 3
-    if value.startswith(fence):
-        first_newline = value.find("\n")
-        if first_newline < 0:
-            raise ValueError("Judge returned an invalid Markdown JSON fence.")
-        value = value[first_newline + 1:]
+    fence_start = value.find(fence)
+    if fence_start >= 0:
+        value = value[fence_start + len(fence):]
+        if value.startswith("json"):
+            value = value[4:]
+        value = value.lstrip()
         if value.rstrip().endswith(fence):
             value = value.rstrip()[:-3].rstrip()
 
