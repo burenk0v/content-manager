@@ -24,7 +24,10 @@ DEFAULT_FEEDS = {
     ],
     "snakeandgopher": [
         {"name": "Python Blog", "url": "https://blog.python.org/rss.xml"},
+        {"name": "Real Python", "url": "https://realpython.com/atom.xml"},
         {"name": "Go Blog", "url": "https://go.dev/blog/feed.atom"},
+        {"name": "InfoQ Development", "url": "https://feed.infoq.com/development/"},
+        {"name": "GitHub Blog", "url": "https://github.blog/all.atom"},
     ],
 }
 
