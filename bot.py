@@ -3397,7 +3397,9 @@ async def publish_scheduled_post(bot, post_id, schedule, status_message):
 async def generate_scheduled_news_post(status_message, schedule):
     """Collect current RSS items and generate one fresh article-based scheduled draft."""
     profile_id = schedule.get("news_profile_id")
-    prompt = {"id":profile_id,"title":schedule.get("news_profile_title",profile_id),"content":schedule.get("system_message","")}
+    prompt = next((entry for entry in load_prompt_presets() if entry["id"] == profile_id), None)
+    if not prompt:
+        raise ValueError("The selected News Research profile no longer exists.")
     ensure_news_sources(profile_id)
     sources = NS.search((Q.prompt_id == profile_id) & (Q.enabled == True))
     if not sources:
