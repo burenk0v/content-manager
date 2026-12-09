@@ -482,11 +482,10 @@ async def save_setting(message, state, key, label, bot):
         await message.answer("⚠️ The value cannot be empty. Please try again.")
         return
     setv(key, value)
-    if key == "api_key":
-        try:
-            await message.delete()
-        except Exception:
-            logging.warning("Could not delete API token message")
+    try:
+        await message.delete()
+    except Exception:
+        logging.warning("Could not delete settings input message for %s", key)
     text, markup = setting_page(key)
     updated = await edit_menu(bot, state, text + "\n\n✅ " + label + " saved.", markup)
     await state.clear()
@@ -756,6 +755,10 @@ async def create_prompt(callback, state: FSMContext):
 @dp.message(Form.prompt_name)
 async def prompt_name_received(message, state: FSMContext, bot: Bot):
     title = (message.text or "").strip()
+    try:
+        await message.delete()
+    except Exception:
+        logging.warning("Could not delete prompt name input")
     if not title:
         await message.answer("⚠️ Prompt name cannot be empty. Try again.")
         return
@@ -773,6 +776,10 @@ async def prompt_name_received(message, state: FSMContext, bot: Bot):
 @dp.message(Form.prompt_content)
 async def prompt_content_received(message, state: FSMContext, bot: Bot):
     content = (message.text or "").strip()
+    try:
+        await message.delete()
+    except Exception:
+        logging.warning("Could not delete prompt content input")
     if not content:
         await message.answer("⚠️ Prompt text cannot be empty. Try again.")
         return
@@ -1071,6 +1078,10 @@ async def channel_add_telegram(callback, state: FSMContext):
 @dp.message(Form.channel_entry)
 async def channel_entry_save(message, state: FSMContext, bot: Bot):
     channel_ref = (message.text or "").strip()
+    try:
+        await message.delete()
+    except Exception:
+        logging.warning("Could not delete publishing channel input")
     if not channel_ref or not (
         channel_ref.startswith("@") or re.fullmatch(r"-?[0-9]+", channel_ref)
     ):
@@ -1455,6 +1466,10 @@ async def news_add_source(callback, state: FSMContext):
 @dp.message(Form.news_source_url)
 async def news_source_url_received(message, state: FSMContext, bot: Bot):
     raw_url = (message.text or "").strip()
+    try:
+        await message.delete()
+    except Exception:
+        logging.warning("Could not delete RSS source URL input")
     data = await state.get_data()
     prompt_id = data.get("news_prompt_id")
     if not prompt_id or not any(item["id"] == prompt_id for item in load_prompt_presets()):
@@ -1474,10 +1489,6 @@ async def news_source_url_received(message, state: FSMContext, bot: Bot):
     except Exception as error:
         await message.answer("❌ Could not add this feed: " + str(error)[:500])
         return
-    try:
-        await bot.delete_message(message.chat.id, message.message_id)
-    except Exception:
-        pass
     await state.clear()
     sources = NS.search(Q.prompt_id == prompt_id)
     lines = ["✅ RSS source added.", "", *[f"• {item.get('name')}\n  {item.get('url')}" for item in sources]]
@@ -3122,15 +3133,11 @@ async def linkedin_setting_save(message, state: FSMContext, bot: Bot):
         await message.answer("⚠️ Redirect URL must use HTTPS. Please try again.")
         return
     input_deleted = True
-    if key in {"linkedin_client_id", "linkedin_client_secret"}:
-        try:
-            await bot.delete_message(
-                chat_id=message.chat.id,
-                message_id=message.message_id,
-            )
-        except Exception:
-            input_deleted = False
-            logging.exception("Could not delete LinkedIn credential input message")
+    try:
+        await message.delete()
+    except Exception:
+        input_deleted = False
+        logging.exception("Could not delete LinkedIn setting input message")
     setv(key, value)
     updated_text = linkedin_settings_text()
     if not input_deleted:
@@ -3211,6 +3218,10 @@ async def update_linkedin_oauth_message(bot, state, text):
 @dp.message(Form.linkedin_callback)
 async def linkedin_oauth_callback(message, state: FSMContext, bot: Bot):
     raw = (message.text or "").strip()
+    try:
+        await message.delete()
+    except Exception:
+        logging.warning("Could not delete LinkedIn OAuth callback URL message")
     try:
         parsed = urlparse(raw)
         query = parse_qs(parsed.query)
@@ -3309,8 +3320,12 @@ async def linkedin_company_add(callback, state: FSMContext):
 
 
 @dp.message(Form.linkedin_org_id)
-async def linkedin_company_save(message, state: FSMContext):
+async def linkedin_company_save(message, state: FSMContext, bot: Bot):
     organization_id = (message.text or "").strip()
+    try:
+        await message.delete()
+    except Exception:
+        logging.warning("Could not delete LinkedIn organization ID input")
     if not re.fullmatch(r"[0-9]+", organization_id):
         await message.answer("Send only the numeric organization ID.")
         return
@@ -3328,12 +3343,13 @@ async def linkedin_company_save(message, state: FSMContext):
         C.update(record, doc_ids=[existing.doc_id])
     else:
         C.insert(record)
+    updated = await edit_menu(
+        bot, state, linkedin_settings_text() + "\n\n✅ LinkedIn Company Page added to Published Channels.",
+        linkedin_settings_keyboard(),
+    )
     await state.clear()
-    try:
-        await message.delete()
-    except Exception:
-        pass
-    await message.answer("✅ LinkedIn Company Page added to Published Channels.", reply_markup=linkedin_settings_keyboard())
+    if not updated:
+        await message.answer("✅ LinkedIn Company Page added to Published Channels.", reply_markup=linkedin_settings_keyboard())
 
 
 
@@ -3478,6 +3494,10 @@ async def schedule_weekday(callback, state: FSMContext):
 @dp.message(Form.schedule_time)
 async def schedule_time_received(message, state: FSMContext, bot: Bot):
     value = (message.text or "").strip()
+    try:
+        await message.delete()
+    except Exception:
+        logging.warning("Could not delete schedule time input")
     if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
         await message.answer("⚠️ Use 24-hour HH:MM format, for example 09:30.")
         return
@@ -3497,10 +3517,6 @@ async def schedule_time_received(message, state: FSMContext, bot: Bot):
         )
     keyboard.button(text="❌ Cancel", callback_data=f"schedules:cancel:{schedule_id}")
     keyboard.adjust(1)
-    try:
-        await bot.delete_message(message.chat.id, message.message_id)
-    except Exception:
-        pass
     await bot.edit_message_text(
         "📢 Choose the destination channel:",
         chat_id=data["menu_chat_id"],
