@@ -1574,9 +1574,9 @@ def analytics_text(period="30d"):
     lines = [
         f"📊 Analytics · {label}", "",
         f'📢 Published: {stats["published"]} (Telegram {stats["telegram_published"]} · LinkedIn {stats["linkedin_published"]})',
-        f'⚙️ Generation runs: {stats["generation_runs_finished"]}/{stats["generation_runs_started"]} completed ({stats["generation_runs_incomplete"]} unfinished)',
+        f'⚙️ Generation runs: {stats["generation_runs_started"]} started · {stats["generation_runs_finished"]} finished · {stats["generation_runs_incomplete"]} unfinished',
         f'🧠 Judge reviews: {stats["judge_reviews"]} (✅ {stats["judge_pass"]} · 🔄 {stats["judge_reject"]})',
-        f'♻️ Runs requiring rewrite: {stats["judge_rewrite_runs"]} ({stats["judge_rewrite_rate"]:.0f}%)',
+        f'♻️ Runs requiring rewrite: {stats["judge_rewrite_runs"]}/{stats["generation_runs_finished"]} completed ({stats["judge_rewrite_rate"]:.0f}%)',
         f'🔁 Average regenerations: {stats["average_regenerations"]:.1f}',
         f'⚠️ Judge exhausted retries: {stats["judge_exhausted"]}',
         f'⭐ Average Judge score: {score}',
