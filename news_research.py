@@ -67,8 +67,10 @@ def _local_name(tag):
 
 def _child_text(element, names):
     for child in element.iter():
-        if _local_name(child.tag) in names and child.text and child.text.strip():
-            return child.text.strip()
+        if _local_name(child.tag) in names:
+            value = "".join(child.itertext()).strip()
+            if value:
+                return value
     return ""
 
 
@@ -107,7 +109,7 @@ def canonical_article_url(url):
     tracking_names = {"fbclid", "gclid", "ref", "source"}
     query = sorted(
         (key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)
-        if key.lower() not in tracking_names
+        if key.lower() not in {"fbclid", "gclid"}
         and not key.lower().startswith(tracking_prefixes)
     )
     normalized = parsed._replace(
@@ -132,6 +134,14 @@ def parse_feed(xml_text, source_name="", source_url=""):
         title = _child_text(entry, {"title"})
         link = _link(entry) or _child_text(entry, {"link"})
         summary = _child_text(entry, {"encoded", "description", "summary", "content"})
+        full_content = ""
+        for child in entry.iter():
+            if child is not entry and _local_name(child.tag) in {"encoded", "content"}:
+                candidate = clean_html("".join(child.itertext()), limit=24000)
+                if len(candidate) > len(full_content):
+                    full_content = candidate
+        if len(full_content) < 350:
+            full_content = ""
         published = _child_text(entry, {"pubdate", "published", "updated", "date", "created"})
         if not title or not link:
             continue
@@ -143,6 +153,7 @@ def parse_feed(xml_text, source_name="", source_url=""):
             "title": clean_html(title, 300),
             "url": link,
             "summary": clean_html(summary),
+            "full_content": full_content,
             "published_at": parse_published(published),
             "source_name": source_name or source_url,
             "source_url": source_url,
