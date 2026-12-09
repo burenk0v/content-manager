@@ -1120,15 +1120,26 @@ def ensure_news_sources(prompt_id):
                 doc_ids=[archived.doc_id],
             )
     marker = "news_sources_seeded:" + prompt_id
-    if get(marker) == "1":
-        return
-    for source in DEFAULT_FEEDS.get(prompt_id, []):
-        if not NS.get((Q.prompt_id == prompt_id) & (Q.url == source["url"])):
-            NS.insert({
-                "prompt_id": prompt_id, "name": source["name"],
-                "url": source["url"], "enabled": True,
-            })
-    setv(marker, "1")
+    if get(marker) != "1":
+        for source in DEFAULT_FEEDS.get(prompt_id, []):
+            if not NS.get((Q.prompt_id == prompt_id) & (Q.url == source["url"])):
+                NS.insert({
+                    "prompt_id": prompt_id, "name": source["name"],
+                    "url": source["url"], "enabled": True,
+                })
+        setv(marker, "1")
+
+    # Add the expanded source set once to existing installations without
+    # re-adding feeds that the user deliberately removed afterwards.
+    migration_marker = "news_sources_expanded_v1:" + prompt_id
+    if get(migration_marker) != "1":
+        for source in DEFAULT_FEEDS.get(prompt_id, []):
+            if not NS.get((Q.prompt_id == prompt_id) & (Q.url == source["url"])):
+                NS.insert({
+                    "prompt_id": prompt_id, "name": source["name"],
+                    "url": source["url"], "enabled": True,
+                })
+        setv(migration_marker, "1")
 
 
 def news_prompt_keyboard():
