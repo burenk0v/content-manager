@@ -287,10 +287,21 @@ async def fetch_feed(session, source):
                     "html" in content_type or "<html" in body[:1000].lower()
                 ) else ""
                 if not discovered:
-                    preview = clean_html(body[:500], limit=180)
-                    detail = f" ({content_type or 'unknown content type'}"
+                    # A truncated response can still look like a completed HTTP
+                    # response to the client. Retry malformed XML once before
+                    # reporting it as a persistent publisher/feed problem.
+                    if "not valid RSS/Atom XML" in str(parse_error) and attempt == 0:
+                        await asyncio.sleep(1.0)
+                        continue
+                    preview = clean_html(body[:300], limit=100)
+                    tail = clean_html(body[-500:], limit=120)
+                    body_length = len(body)
+                    detail = (
+                        f" (response: {body_length} chars; tail: {tail or '[empty]'}; "
+                        f"{content_type or 'unknown content type'}"
+                    )
                     if preview:
-                        detail += f": {preview}"
+                        detail += f"; start: {preview}"
                     detail += ")"
                     raise ValueError(str(parse_error) + detail) from parse_error
                 body, final_url, content_type = await _read_public_url(
@@ -330,7 +341,7 @@ async def collect_news(sources):
         outcomes = await asyncio.gather(*tasks, return_exceptions=True)
     for source, outcome in zip([s for s in sources if s.get("enabled", True)], outcomes):
         if isinstance(outcome, Exception):
-            errors.append({"source": source.get("name") or source.get("url", "RSS"), "error": str(outcome)[:240]})
+            errors.append({"source": source.get("name") or source.get("url", "RSS"), "error": str(outcome)[:500]})
         else:
             results.extend(outcome)
     unique = {}
