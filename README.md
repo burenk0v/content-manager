@@ -70,6 +70,10 @@ Open **🗓️ Schedules → New Schedule** and choose a daily or weekly frequen
 
 Scheduled times use the **server's local timezone**. On a server configured for UTC, enter UTC times. The bot checks due schedules in the background and advances the next run before starting generation to avoid duplicate publications after restarts.
 
+### Schedule RSS news publications
+
+Open **News Research**, select a channel profile, then open **🗓️ News Schedules**. Create a daily or weekly schedule, choose the weekday when applicable, set the server-local time, select a publishing channel, and choose the System Message used to write the post. The selected channel profile determines which enabled RSS feeds are collected; the selected System Message controls the generated article. Each run refreshes the feeds, ranks unused recent stories, skips already-used or previously published topics, extracts the full article body, generates a post, and sends it through the AI Judge. A post is published only after Judge approval. If collection, extraction, generation, Judge review, or publishing fails, the bot records the reason and skips that occurrence; the schedule remains enabled for its next run. News schedules are managed separately from regular topic-generation schedules.
+
 ### Research news and generate an article
 
 News Research uses public RSS/Atom feeds only; it does not authenticate as a Telegram user or search Telegram posts. Feed collection records per-source failures and counts successful sources/items. Candidate ranking is optional: if the configured model returns malformed JSON or the ranking request fails, the bot reports the reason and safely falls back to newest-first ordering. Tracking query parameters and URL fragments are removed for cross-feed duplicate detection.
