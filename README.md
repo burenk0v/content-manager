@@ -129,7 +129,7 @@ Bundled defaults are stored in the repository's `prompts/*.md` directory. On ins
 | `/set_model` | Set the model; optionally pass its ID, e.g. `/set_model MODEL_ID` |
 | `/cancel` | Cancel the current text-input operation |
 
-You can also set the Base URL, API token, and model through **Settings**. The model selector can load a list of available models or accept a model ID entered manually.
+You can also set the Base URL, API token, and model through **Settings**. The model selector can load a list of available models or accept a model ID entered manually.\n\nLLM requests automatically retry temporary provider failures (including rate limits, timeouts, server errors, and gateways that report an explicit `upstream_unavailable` error) up to three times, with 2/5/10-second delays. Authentication errors and invalid requests are not retried.
 
 To submit a topic manually, send it as an ordinary text message; there is no separate topic command.
 
