@@ -880,6 +880,10 @@ async def model_command(message, state: FSMContext):
     args = (message.text or "").split(maxsplit=1)
     if len(args) == 2 and args[1].strip():
         setv("model", args[1].strip())
+        try:
+            await message.delete()
+        except Exception:
+            logging.warning("Could not delete /set_model command message")
         await state.clear()
         await message.answer("✅ Model saved.", reply_markup=settings_kb())
     else:
@@ -2258,6 +2262,13 @@ async def send_draft_preview(message, post_id, content, topic, keyboard, warning
                 sent = await message.answer(rendered, reply_markup=keyboard, parse_mode=ParseMode.HTML)
         except Exception:
             logging.exception("Could not show generated image in draft preview %s; falling back to text", post_id)
+            if image_sent:
+                try:
+                    await message.bot.delete_message(
+                        chat_id=image_sent.chat.id, message_id=image_sent.message_id
+                    )
+                except Exception:
+                    logging.warning("Could not remove incomplete image preview for draft %s", post_id)
             image_sent = None
             sent = await message.answer(rendered, reply_markup=keyboard, parse_mode=ParseMode.HTML)
     elif len(markdown) <= 3000:
@@ -3126,6 +3137,13 @@ async def linkedin_setting_begin(callback, state: FSMContext):
 @dp.message(Form.linkedin_setting)
 async def linkedin_setting_save(message, state: FSMContext, bot: Bot):
     value = (message.text or "").strip()
+    input_deleted = True
+    if value:
+        try:
+            await message.delete()
+        except Exception:
+            input_deleted = False
+            logging.exception("Could not delete LinkedIn setting input message")
     if not value:
         await message.answer("⚠️ Value cannot be empty.")
         return
@@ -3138,12 +3156,6 @@ async def linkedin_setting_save(message, state: FSMContext, bot: Bot):
     if key == "linkedin_redirect_uri" and not value.startswith("https://"):
         await message.answer("⚠️ Redirect URL must use HTTPS. Please try again.")
         return
-    input_deleted = True
-    try:
-        await message.delete()
-    except Exception:
-        input_deleted = False
-        logging.exception("Could not delete LinkedIn setting input message")
     setv(key, value)
     updated_text = linkedin_settings_text()
     if not input_deleted:
