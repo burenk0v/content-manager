@@ -2795,32 +2795,8 @@ async def cancel_draft(callback, bot: Bot):
         return
     record_event(A, "draft_cancelled", post=post)
     P.remove(doc_ids=[post_id])
-    try:
-        await bot.delete_message(
-            chat_id=callback.message.chat.id,
-            message_id=callback.message.message_id,
-        )
-    except TelegramBadRequest:
-        pass
-    if post.get("draft_chat_id") and post.get("draft_message_id"):
-        try:
-            await bot.delete_message(chat_id=post["draft_chat_id"], message_id=post["draft_message_id"])
-        except TelegramBadRequest:
-            pass
-    if post.get("draft_image_chat_id") and post.get("draft_image_message_id"):
-        try:
-            await bot.delete_message(chat_id=post["draft_image_chat_id"], message_id=post["draft_image_message_id"])
-        except TelegramBadRequest:
-            pass
     cleanup_post_image(post)
-    if post.get("source_chat_id") and post.get("source_message_id"):
-        try:
-            await bot.delete_message(
-                chat_id=post["source_chat_id"],
-                message_id=post["source_message_id"],
-            )
-        except TelegramBadRequest:
-            logging.info("Could not delete original topic message for draft %s", post_id)
+
     menu_chat_id = post.get("drafts_menu_chat_id")
     menu_message_id = post.get("drafts_menu_message_id")
     if menu_chat_id and menu_message_id:
@@ -2833,6 +2809,35 @@ async def cancel_draft(callback, bot: Bot):
             )
         except Exception:
             logging.info("Could not refresh the drafts menu after cancellation")
+
+    messages_to_delete = [
+        (post.get("draft_chat_id"), post.get("draft_message_id")),
+        (post.get("draft_image_chat_id"), post.get("draft_image_message_id")),
+        (post.get("source_chat_id"), post.get("source_message_id")),
+    ]
+    for chat_id, message_id in messages_to_delete:
+        if not chat_id or not message_id or (
+            chat_id == callback.message.chat.id and message_id == callback.message.message_id
+        ):
+            continue
+        try:
+            await bot.delete_message(chat_id=chat_id, message_id=message_id)
+        except Exception:
+            logging.info("Could not delete temporary draft message %s", message_id)
+
+    if not (menu_chat_id and menu_message_id):
+        try:
+            if callback.message.photo or callback.message.document:
+                await callback.message.edit_caption("🏠 Main Menu", reply_markup=main_kb(), parse_mode=None)
+            else:
+                await callback.message.edit_text("🏠 Main Menu", reply_markup=main_kb(), parse_mode=None)
+        except Exception:
+            await callback.message.answer("🏠 Main Menu", reply_markup=main_kb(), parse_mode=None)
+    else:
+        try:
+            await bot.delete_message(callback.message.chat.id, callback.message.message_id)
+        except Exception:
+            pass
     await callback.answer("🗑️ Topic and draft deleted.")
 
 
@@ -2940,18 +2945,15 @@ async def publish_generated(callback, bot: Bot):
         cleanup_post_image(post)
 
         messages_to_delete = [
-            (callback.message.chat.id, callback.message.message_id),
+            (post.get("draft_chat_id"), post.get("draft_message_id")),
+            (post.get("draft_image_chat_id"), post.get("draft_image_message_id")),
+            (post.get("source_chat_id"), post.get("source_message_id")),
         ]
-        if post.get("draft_chat_id") and post.get("draft_message_id"):
-            messages_to_delete.append((post["draft_chat_id"], post["draft_message_id"]))
-        if post.get("draft_image_chat_id") and post.get("draft_image_message_id"):
-            messages_to_delete.append((post["draft_image_chat_id"], post["draft_image_message_id"]))
-        if post.get("source_chat_id") and post.get("source_message_id"):
-            messages_to_delete.append((post["source_chat_id"], post["source_message_id"]))
-
         deleted = set()
         for chat_id, message_id in messages_to_delete:
-            if (chat_id, message_id) in deleted:
+            if not chat_id or not message_id or (
+                chat_id == callback.message.chat.id and message_id == callback.message.message_id
+            ) or (chat_id, message_id) in deleted:
                 continue
             deleted.add((chat_id, message_id))
             try:
@@ -2959,16 +2961,19 @@ async def publish_generated(callback, bot: Bot):
             except Exception:
                 logging.info(
                     "Could not delete temporary publishing message %s in chat %s",
-                    message_id,
-                    chat_id,
+                    message_id, chat_id,
                 )
         await callback.answer("✅ Published successfully.")
-        await bot.send_message(
-            chat_id=callback.message.chat.id,
-            text="🏠 Main Menu",
-            reply_markup=main_kb(),
-            parse_mode=None,
-        )
+        try:
+            if callback.message.photo or callback.message.document:
+                await callback.message.edit_caption("🏠 Main Menu", reply_markup=main_kb(), parse_mode=None)
+            else:
+                await callback.message.edit_text("🏠 Main Menu", reply_markup=main_kb(), parse_mode=None)
+        except Exception:
+            await bot.send_message(
+                chat_id=callback.message.chat.id, text="🏠 Main Menu",
+                reply_markup=main_kb(), parse_mode=None,
+            )
     except Exception as error:
         logging.exception("Publishing generated post failed")
         await callback.answer("❌ Publishing failed. Check the service logs.", show_alert=True)
