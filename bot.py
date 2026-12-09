@@ -2137,6 +2137,7 @@ async def generate_post_for_record(message, post_id, edit=False):
             record_event(A, "generation_finished", post=post, post_id=post_id, run_id=run_id,
                          judge_status="passed", regenerations=regenerations,
                          final_score=review["score"])
+            P.update({"failure_stage": "delivery"}, doc_ids=[post_id])
             await deliver_generated_post(message, post_id, content, post["topic"], edit=edit)
             return
         feedback_history.append(review["feedback"])
@@ -2162,6 +2163,7 @@ async def generate_post_for_record(message, post_id, edit=False):
     record_event(A, "generation_finished", post=post, post_id=post_id, run_id=run_id,
                  judge_status="exhausted", regenerations=max_regenerations,
                  final_score=review_history[-1].get("score") if review_history else None)
+    P.update({"failure_stage": "delivery"}, doc_ids=[post_id])
     await deliver_generated_post(message, post_id, final_content, post["topic"], edit=edit, warning=warning)
 
 async def generate_automatic_post(message, post_id, edit=True):
