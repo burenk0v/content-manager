@@ -293,8 +293,10 @@ async def fetch_feed(session, source):
                     if "not valid RSS/Atom XML" in str(parse_error) and attempt == 0:
                         await asyncio.sleep(1.0)
                         continue
-                    preview = clean_html(body[:300], limit=100)
-                    tail = clean_html(body[-500:], limit=120)
+                    preview = re.sub(r"\\s+", " ", body[:160]).strip()
+                    tail = re.sub(r"\\s+", " ", body[-160:]).strip()
+                    preview = "".join(char for char in preview if char.isprintable())[:120]
+                    tail = "".join(char for char in tail if char.isprintable())[:120]
                     body_length = len(body)
                     detail = (
                         f" (response: {body_length} chars; tail: {tail or '[empty]'}; "
