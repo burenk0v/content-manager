@@ -1,8 +1,9 @@
 import unittest
+from unittest.mock import AsyncMock, patch
 
 from news_research import (
     DEFAULT_FEEDS, clean_html, discover_feed_url, extract_article_content,
-    canonical_article_url, parse_feed, parse_published,
+    canonical_article_url, fetch_feed, parse_feed, parse_published,
 )
 
 
@@ -160,6 +161,33 @@ class NewsResearchTests(unittest.TestCase):
     def test_html_cleanup_and_date_parsing(self):
         self.assertEqual(clean_html("<p>Hello&nbsp;<b>world</b></p>"), "Hello world")
         self.assertEqual(parse_published("not a date"), "")
+
+
+
+class AsyncNewsResearchTests(unittest.IsolatedAsyncioTestCase):
+    @patch("news_research.validate_feed_url", new_callable=AsyncMock)
+    @patch("news_research._read_public_url", new_callable=AsyncMock)
+    @patch("news_research.asyncio.sleep", new_callable=AsyncMock)
+    async def test_fetch_feed_retries_truncated_xml_once(
+        self, sleep_mock, read_mock, validate_mock
+    ):
+        url = "https://example.com/feed.xml"
+        complete_feed = (
+            "<rss><channel><item><title>Recovered story</title>"
+            "<link>https://example.com/story</link></item></channel></rss>"
+        )
+        validate_mock.return_value = url
+        read_mock.side_effect = [
+            ("<rss><channel><item><title>Cut off", url, "application/xml"),
+            (complete_feed, url, "application/xml"),
+        ]
+
+        items = await fetch_feed(object(), {"url": url, "name": "Example"})
+
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "Recovered story")
+        self.assertEqual(read_mock.await_count, 2)
+        sleep_mock.assert_awaited_once_with(1.0)
 
 
 if __name__ == "__main__":
