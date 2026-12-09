@@ -128,8 +128,24 @@ def canonical_article_url(url):
 def parse_feed(xml_text, source_name="", source_url=""):
     try:
         root = ET.fromstring(xml_text)
-    except ET.ParseError as error:
-        raise ValueError("The feed is not valid RSS/Atom XML.") from error
+    except ET.ParseError as original_error:
+        # Recover common publisher mistakes: unescaped ampersands and illegal
+        # XML 1.0 control characters in titles/descriptions.
+        repaired = re.sub(
+            r"&(?!#(?:[0-9]+|x[0-9a-fA-F]+);|amp;|lt;|gt;|quot;|apos;)",
+            "&amp;",
+            xml_text,
+        )
+        repaired = re.sub(r"[\x00-\x08\x0B\x0C\x0E-\x1F]", "", repaired)
+        try:
+            root = ET.fromstring(repaired)
+        except ET.ParseError as repair_error:
+            line, column = repair_error.position
+            raise ValueError(
+                "The feed is not valid RSS/Atom XML "
+                f"(line {line}, column {column}; {repair_error}). "
+                f"Initial parse error: {original_error}."
+            ) from repair_error
 
     entries = [node for node in root.iter() if _local_name(node.tag) in {"item", "entry"}]
     result = []
@@ -255,7 +271,7 @@ async def _read_public_url(session, url, *, max_bytes, timeout, resource_label="
 
 async def fetch_feed(session, source):
     url = await validate_feed_url(source.get("url", ""))
-    timeout = aiohttp.ClientTimeout(total=45, connect=18, sock_read=25)
+    timeout = aiohttp.ClientTimeout(total=25, connect=10, sock_read=15)
     last_error = None
     for attempt in range(2):
         try:
@@ -294,7 +310,7 @@ async def fetch_feed(session, source):
                 await asyncio.sleep(1.0)
                 continue
             if isinstance(error, asyncio.TimeoutError):
-                raise ValueError("Connection timed out after retrying (45 seconds per attempt).") from error
+                raise ValueError("Connection timed out after retrying (25 seconds per attempt).") from error
             raise ValueError(f"Network error after retrying: {type(error).__name__}: {error}") from error
     raise ValueError(f"Could not fetch feed: {last_error}")
 

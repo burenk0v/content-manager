@@ -42,6 +42,18 @@ class NewsResearchTests(unittest.TestCase):
         self.assertGreater(len(item["full_content"]), 350)
         self.assertIn("Full article detail 19", item["full_content"])
 
+    def test_parse_feed_recovers_unescaped_ampersand_in_xml_text(self):
+        feed = """<rss><channel><item><title>Python & Go: what's new</title>
+        <link>https://example.com/story</link><description>Tools & libraries</description>
+        </item></channel></rss>"""
+        item = parse_feed(feed)[0]
+        self.assertEqual(item["title"], "Python & Go: what's new")
+        self.assertEqual(item["summary"], "Tools & libraries")
+
+    def test_parse_feed_reports_xml_error_location(self):
+        with self.assertRaisesRegex(ValueError, r"line \d+, column \d+"):
+            parse_feed("<rss><channel><item><title>Broken</channel></rss>")
+
     def test_parse_atom_link_and_date(self):
         feed = """<feed xmlns="http://www.w3.org/2005/Atom"><entry>
         <title>Go release</title><link href="https://go.dev/blog/release"/>
