@@ -140,7 +140,7 @@ def parse_feed(xml_text, source_name="", source_url=""):
                 candidate = clean_html("".join(child.itertext()), limit=24000)
                 if len(candidate) > len(full_content):
                     full_content = candidate
-        if len(full_content) < 350:
+        if len(full_content) < 1200:
             full_content = ""
         published = _child_text(entry, {"pubdate", "published", "updated", "date", "created"})
         if not title or not link:
