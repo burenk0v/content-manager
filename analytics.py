@@ -87,3 +87,10 @@ def summarize(events):
         "schedule_failures": counts["schedule_failed"],
         "channels": {name: dict(values) for name, values in sorted(channels.items())},
     }
+
+
+def format_average_score(score):
+    """Format the stored 0-100 Judge score on the UI's 0-10 scale."""
+    if score is None:
+        return "—"
+    return f"{float(score) / 10:.1f}/10"
