@@ -62,6 +62,17 @@ if BUNDLED_PROMPTS_DIR.is_dir():
                     logging.info("Updated the untouched bundled Snake & Gopher prompt")
             except OSError:
                 logging.exception("Could not check the installed Snake & Gopher prompt")
+        elif bundled_prompt.stem == "judge":
+            try:
+                existing_prompt = target_prompt.read_text(encoding="utf-8")
+                fingerprint = 14695981039346656037
+                for character in existing_prompt:
+                    fingerprint = ((fingerprint ^ ord(character)) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+                if fingerprint == 0xFC7112FBD7939C4D:
+                    shutil.copy2(bundled_prompt, target_prompt)
+                    logging.info("Updated the untouched bundled AI Judge prompt")
+            except OSError:
+                logging.exception("Could not check the installed AI Judge prompt")
 DB = TinyDB(DATA / "db.json", ensure_ascii=False)
 S, T, P, C, H, Q = (DB.table("settings"), DB.table("topics"), DB.table("posts"), DB.table("channels"), DB.table("published_topics"), Query())
 R = DB.table("schedules")
