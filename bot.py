@@ -32,6 +32,7 @@ from linkedin_formatting import linkedin_plain_text
 from scheduling import next_run_at, WEEKDAYS, judge_approved_for_auto_publish
 from analytics import record_event, filtered_events, summarize
 from news_research import collect_news, validate_feed_url, fetch_article_excerpt, DEFAULT_FEEDS
+from judge_response import parse_judge_response as parse_judge_json
 
 logging.basicConfig(level=logging.INFO)
 BOT_TOKEN = os.environ["BOT_TOKEN"]
@@ -1900,36 +1901,9 @@ def load_judge_prompt():
 
 
 def parse_judge_response(raw):
-    value = (raw or "").strip()
-    if value.startswith(chr(96) * 3):
-        value = re.sub(r"^" + chr(96) + r"{3}(?:json)?\s*", "", value, flags=re.I)
-        value = re.sub(r"\s*" + chr(96) + r"{3}$", "", value)
-    start = value.find("{")
-    end = value.rfind("}")
-    if start < 0 or end <= start:
-        raise ValueError("Judge returned invalid JSON.")
-    result = json.loads(value[start:end + 1])
-    verdict = result.get("verdict")
-    if verdict not in {"PASS", "REJECT"}:
-        raise ValueError("Judge returned an unknown verdict.")
-    score = result.get("score")
-    if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 100:
-        raise ValueError("Judge returned an invalid score.")
-    if not isinstance(result.get("issues", []), list):
-        raise ValueError("Judge returned an invalid issues list.")
-    feedback = result.get("feedback", "")
-    if not isinstance(feedback, str):
-        feedback = str(feedback)
-    feedback = feedback.strip()
-    if verdict == "REJECT" and not feedback:
-        feedback = "\n".join(
-            str(item.get("suggestion") or item.get("description") or "")
-            for item in result.get("issues", []) if isinstance(item, dict)
-        ).strip()
-    if verdict == "REJECT" and not feedback:
-        raise ValueError("Judge rejected the content without actionable feedback.")
-    result["feedback"] = feedback
-    return result
+    return parse_judge_json(raw)
+
+
 
 
 async def judge_generated_content(post, content, previous_feedback=None):
@@ -1943,8 +1917,33 @@ async def judge_generated_content(post, content, previous_feedback=None):
         "\n\nGENERATED CONTENT:\n" + content +
         "\n\nPREVIOUS REVIEW FEEDBACK:\n" + str(previous_feedback or "(none)")
     )
-    raw = await request_llm(user_prompt, max_tokens=1200, system_message=load_judge_prompt())
-    return parse_judge_response(raw)
+    judge_prompt = load_judge_prompt()
+    raw = await request_llm(user_prompt, max_tokens=1200, system_message=judge_prompt)
+    try:
+        return parse_judge_response(raw)
+    except ValueError as first_error:
+        logging.warning(
+            "Judge returned an invalid response; requesting one format-only retry (%s)",
+            first_error,
+        )
+
+    retry_prompt = (
+        user_prompt
+        + "\n\nFORMAT CORRECTION: Your previous response did not conform to the required "
+        "single-object JSON format. Re-evaluate the same content and return exactly one valid "
+        "JSON object matching the required schema. Do not include Markdown fences, explanations, "
+        "a second object, or any text before or after the JSON object."
+    )
+    retry_raw = await request_llm(
+        retry_prompt, max_tokens=1200, system_message=judge_prompt
+    )
+    try:
+        return parse_judge_response(retry_raw)
+    except ValueError as error:
+        logging.exception("Judge response remained invalid after one format-only retry")
+        raise ValueError(
+            "The AI Judge returned an invalid response twice. Please retry generation."
+        ) from error
 
 
 async def generate_post_for_record(message, post_id, edit=False):
