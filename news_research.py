@@ -136,7 +136,7 @@ def parse_feed(xml_text, source_name="", source_url=""):
             "&amp;",
             xml_text,
         )
-        repaired = re.sub(r"[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]", "", repaired)
+        repaired = re.sub(r"[\x00-\x08\x0B\x0C\x0E-\x1F]", "", repaired)
         try:
             root = ET.fromstring(repaired)
         except ET.ParseError as repair_error:
