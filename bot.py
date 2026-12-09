@@ -37,6 +37,7 @@ from news_ranking import parse_news_ranking_response
 from news_research import collect_news, validate_feed_url, fetch_article_excerpt, DEFAULT_FEEDS
 from judge_response import parse_judge_response as parse_judge_json
 from generation_feedback import build_regeneration_prompt
+from llm_retry import retry_async
 
 logging.basicConfig(level=logging.INFO)
 BOT_TOKEN = os.environ["BOT_TOKEN"]
@@ -905,42 +906,45 @@ async def request_llm(user_prompt, max_tokens=1024, system_message=None):
     if not api_key or not model_id:
         raise ValueError("⚙️ Configure the API token and model in Settings first.")
 
-    if provider == "anthropic":
-        async with AsyncAnthropic(
+    async def call_provider():
+        if provider == "anthropic":
+            async with AsyncAnthropic(
+                api_key=api_key, base_url=base_url, timeout=120.0, max_retries=0
+            ) as client:
+                params = {
+                    "model": model_id,
+                    "max_tokens": max_tokens,
+                    "messages": [{"role": "user", "content": user_prompt}],
+                }
+                if system_message:
+                    params["system"] = system_message
+                response = await client.messages.create(**params)
+            return "".join(
+                block.text for block in response.content
+                if getattr(block, "type", None) == "text"
+            ).strip()
+
+        async with AsyncOpenAI(
             api_key=api_key, base_url=base_url, timeout=120.0, max_retries=0
         ) as client:
-            params = {
-                "model": model_id,
-                "max_tokens": max_tokens,
-                "messages": [{"role": "user", "content": user_prompt}],
-            }
+            messages = []
             if system_message:
-                params["system"] = system_message
-            response = await client.messages.create(**params)
-        return "".join(
-            block.text for block in response.content
-            if getattr(block, "type", None) == "text"
-        ).strip()
+                messages.append({"role": "system", "content": system_message})
+            messages.append({"role": "user", "content": user_prompt})
+            response = await client.chat.completions.create(
+                model=model_id, messages=messages, max_tokens=max_tokens
+            )
+        content = response.choices[0].message.content
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            return "".join(
+                part.get("text", "") if isinstance(part, dict) else getattr(part, "text", "")
+                for part in content
+            ).strip()
+        return ""
 
-    async with AsyncOpenAI(
-        api_key=api_key, base_url=base_url, timeout=120.0, max_retries=0
-    ) as client:
-        messages = []
-        if system_message:
-            messages.append({"role": "system", "content": system_message})
-        messages.append({"role": "user", "content": user_prompt})
-        response = await client.chat.completions.create(
-            model=model_id, messages=messages, max_tokens=max_tokens
-        )
-    content = response.choices[0].message.content
-    if isinstance(content, str):
-        return content.strip()
-    if isinstance(content, list):
-        return "".join(
-            part.get("text", "") if isinstance(part, dict) else getattr(part, "text", "")
-            for part in content
-        ).strip()
-    return ""
+    return await retry_async(call_provider)
 
 
 async def show_models(callback):
