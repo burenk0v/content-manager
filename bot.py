@@ -2156,27 +2156,42 @@ async def generate_article_image(post_id, topic, content):
         return None
     try:
         visual_brief = await request_llm(
-            "Create a concise visual brief for a square editorial illustration based on this article. "
-            "Capture its central technical idea, subject, and one or two visual metaphors. "
-            "Do not include text, labels, lettering, logos, watermarks, UI screenshots, or brand marks. "
+            "Develop one specific, visually memorable scene for a square editorial illustration based on this article. "
+            "Identify the single most important technical idea, then express it through ONE dominant subject and ONE "
+            "coherent visual metaphor. Describe concrete visible objects, their relationship, setting, materials, "
+            "camera angle, lighting, depth, and a restrained color palette. The scene must communicate the idea "
+            "without relying on labels or explanatory symbols. Avoid lists of unrelated objects, icon collections, "
+            "flowcharts, diagrams, arrows, dashboards, UI mockups, and abstract concepts that cannot be depicted. "
+            "Do not request text, letters, numbers, logos, watermarks, or brand marks. "
             "Return only the visual brief.\n\nARTICLE TITLE:\n" + str(topic)[:500]
             + "\n\nARTICLE:\n" + str(content)[:7000],
-            max_tokens=350,
+            max_tokens=420,
             system_message=(
-                "You are an editorial art director for a professional software engineering publication. "
-                "Write precise image-generation directions, not an article summary. Keep the image visually clear, "
-                "modern, restrained, and suitable as a small square thumbnail."
+                "You are a senior art director creating premium editorial cover art for a respected software "
+                "engineering magazine. Translate technical ideas into a single striking visual scene, not an "
+                "infographic or a collection of symbols. Be concrete and selective: one focal subject, one visual "
+                "metaphor, one coherent environment. Specify composition, camera, materials, lighting, and color. "
+                "Favor visual storytelling and strong silhouettes over generic technology iconography. "
+                "Never invent technical details that are not supported by the article."
             ),
         )
         if not visual_brief:
             raise ValueError("The image visual brief was empty.")
         image_prompt = (
-            "Create a polished square editorial illustration for a software engineering article. "
-            "Use a modern minimalist technical-art direction, clear focal subject, balanced composition, "
-            "subtle depth, crisp shapes, and a restrained professional color palette. "
-            "Make it readable as a small thumbnail. No text, letters, numbers, captions, logos, "
-            "watermarks, UI screenshots, borders, or collage panels. Visual concept: "
-            + str(visual_brief).strip()[:1100]
+            "Create premium editorial cover art for a professional software engineering publication. "
+            "Square 1:1 composition. Use a sophisticated, cinematic digital-illustration style with carefully "
+            "rendered materials, crisp geometry, dimensional lighting, subtle atmospheric depth, and polished "
+            "professional art direction. Avoid generic flat clipart and simplistic iconography. "
+            "Build ONE coherent scene around ONE dominant focal subject; the subject should occupy roughly "
+            "65-75 percent of the image area and remain immediately recognizable at thumbnail size. "
+            "Use a deliberate camera angle, clear foreground/midground/background separation, rich but restrained "
+            "colors, controlled highlights, and a background that supports the story without leaving large empty "
+            "areas or competing with the subject. Communicate the article's core idea through a single memorable "
+            "visual metaphor, not through a diagram. "
+            "Do not create flowcharts, arrows, icon grids, collages, multiple disconnected objects, UI mockups, "
+            "screenshots, flat presentation slides, or infographic layouts. "
+            "No text, letters, numbers, captions, logos, watermarks, borders, or signatures. "
+            "Visual direction: " + str(visual_brief).strip()[:1400]
         )
         endpoint = (
             "https://api.cloudflare.com/client/v4/accounts/"
