@@ -64,7 +64,7 @@ There are two ways to start:
 
 Review the draft and choose **📢 Publish**, **🔄 Regenerate**, or **❌ Cancel**. Publishing asks you to select one of the configured channels. A successful publication is added to the published-topic history and the temporary draft flow is cleaned up.
 
-When **Settings → Image Generation** is enabled and its separate OpenAI API key is configured, the bot creates a small square illustration after the AI Judge approves the final article. The image is included in Telegram publications and uploaded to LinkedIn when the channel supports it. Image generation or upload errors are non-fatal: the text post is still published.
+When **Settings → Image Generation** is enabled and its separate OpenAI API key is configured, the bot creates a small square illustration after the AI Judge review of the final draft. The image is included in Telegram publications and uploaded to LinkedIn when the channel supports it. Image generation or upload errors are non-fatal: the text post is still published.
 
 The **📝 Drafts** menu lets you reopen saved drafts, including failed or unfinished generations. The **📚 Published Topics** menu shows publication history. The **📊 Analytics** menu summarizes telemetry collected from this update onward. It stores event metadata only, not post bodies, prompt contents, API tokens, or chat messages. Existing history is not backfilled.
 
