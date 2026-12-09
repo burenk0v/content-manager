@@ -332,7 +332,7 @@ def image_settings_text(extra=None):
         "Status: " + ("enabled" if enabled else "disabled"),
         "OpenAI API key: " + key_label,
         "Model: " + (get("image_model") or "gpt-image-1"),
-        "Images are generated after the AI Judge approves an article. If image generation fails, the text is still published.",
+        "Images are generated after the AI Judge review. If image generation fails, the text is still published.",
     ]
     if extra:
         lines.extend(["", extra])
