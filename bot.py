@@ -2867,12 +2867,18 @@ async def choose_publish_channel(callback):
         b.button(text="📢 " + channel["name"][:56], callback_data=f"pubto:{post_id}:{channel.doc_id}")
     b.button(text="❌ Cancel", callback_data=f"pubcancel:{post_id}")
     b.adjust(1)
-    await callback.message.edit_text("📢 Choose a channel to publish to:", reply_markup=b.as_markup(), parse_mode=None)
+    if callback.message.photo:
+        await callback.message.edit_caption("📢 Choose a channel to publish to:", reply_markup=b.as_markup(), parse_mode=None)
+    else:
+        await callback.message.edit_text("📢 Choose a channel to publish to:", reply_markup=b.as_markup(), parse_mode=None)
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("pubcancel:"))
 async def cancel_publish(callback):
-    await callback.message.edit_text("❌ Publishing cancelled.", parse_mode=None)
+    if callback.message.photo:
+        await callback.message.edit_caption("❌ Publishing cancelled.", parse_mode=None)
+    else:
+        await callback.message.edit_text("❌ Publishing cancelled.", parse_mode=None)
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("pubto:"))
