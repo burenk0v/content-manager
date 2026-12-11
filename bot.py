@@ -2038,7 +2038,7 @@ def analytics_review_payload(period="30d"):
     }
 
 
-@dp.callback_query(F.data.startswith("analytics:"))
+@dp.callback_query(F.data.startswith("analytics:") & ~F.data.startswith("analytics:ai:"))
 async def show_analytics(callback):
     parts = callback.data.split(":")
     page = "overview"
