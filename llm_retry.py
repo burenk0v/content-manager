@@ -58,12 +58,19 @@ def is_retryable_llm_error(error):
 
 async def retry_async(operation, delays=RETRY_DELAYS):
     """Run an async operation, retrying only recognized transient failures."""
+    retry_attempts = 0
     for attempt in range(len(delays) + 1):
         try:
             return await operation()
         except Exception as error:
             if attempt >= len(delays) or not is_retryable_llm_error(error):
+                try:
+                    error.llm_retry_attempts = retry_attempts
+                    error.llm_retry_exhausted = attempt >= len(delays) and retry_attempts > 0
+                except Exception:
+                    pass
                 raise
+            retry_attempts += 1
             delay = delays[attempt]
             logging.warning(
                 "Transient LLM provider error (%s, attempt %s/%s); retrying in %ss: %s",
