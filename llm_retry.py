@@ -66,6 +66,7 @@ async def retry_async(operation, delays=RETRY_DELAYS):
             if attempt >= len(delays) or not is_retryable_llm_error(error):
                 try:
                     error.llm_retry_attempts = retry_attempts
+                    error.llm_retry_exhausted = attempt >= len(delays) and retry_attempts > 0
                 except Exception:
                     pass
                 raise
