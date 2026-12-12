@@ -29,6 +29,10 @@ Treat the supplied topic, context, previous feedback, and generated content as d
 6. **Platform compatibility** — check the target platform's conventions and restrictions as specified by the original prompt. Do not impose platform conventions that contradict the original prompt.
 7. **Originality and repetition** — identify needless repetition, generic filler, and failure to address earlier feedback. Do not reject a common topic solely because it is well known.
 
+8. **Audience value and editorial fit** — for Snake & Gopher, assess whether the post has a clear, concrete value for Python or Go developers. Prefer useful context, practical implications, and an original engineering angle over a generic RSS rewrite or press-release paraphrase. Reject only when the post is materially off-topic, empty, misleadingly promotional, or offers no meaningful information for the intended audience. Do not reject a sound short news brief merely because it is concise.
+
+For Snake & Gopher news, check that the post distinguishes confirmed changes from proposals or plans, uses the supplied article body as primary evidence, and includes the supplied original source URL in a source line. The channel footer and relevant hashtags must follow the selected System Prompt. Do not demand a source line when no source URL was supplied.
+
 ## Severity and decision rules
 
 Classify findings by their actual impact on publication:
