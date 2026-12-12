@@ -32,7 +32,7 @@ from anthropic import AsyncAnthropic
 from tinydb import TinyDB, Query
 from linkedin_formatting import linkedin_plain_text
 from scheduling import next_run_at, WEEKDAYS, judge_approved_for_auto_publish
-from analytics import record_event, filtered_events, summarize, format_average_score
+from analytics import record_event, filtered_events, summarize, format_average_score, sanitize_error
 from news_ranking import parse_news_ranking_response
 from news_research import collect_news, validate_feed_url, fetch_article_excerpt, DEFAULT_FEEDS
 from judge_response import parse_judge_response as parse_judge_json
@@ -2038,7 +2038,7 @@ def analytics_review_payload(period="30d"):
     }
 
 
-@dp.callback_query(F.data.startswith("analytics:") & ~F.data.startswith("analytics:ai:"))
+@dp.callback_query(F.data.startswith("analytics:") & ~F.data.startswith("analytics:ai:") & ~F.data.startswith("analytics:run:"))
 async def show_analytics(callback):
     parts = callback.data.split(":")
     page = "overview"
@@ -2055,6 +2055,45 @@ async def show_analytics(callback):
         analytics_page_text(page, period),
         reply_markup=analytics_keyboard(period, page), parse_mode=None,
     )
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("analytics:run:"))
+async def show_schedule_run_details(callback):
+    parts = callback.data.split(":")
+    try:
+        event_id = int(parts[2])
+    except (IndexError, ValueError):
+        await callback.answer("Run not found.", show_alert=True)
+        return
+    period = parts[3] if len(parts) > 3 and parts[3] in {"7d", "30d", "90d", "all"} else "30d"
+    event = A.get(doc_id=event_id)
+    if not event or event.get("event_type") != "schedule_failed":
+        await callback.answer("Run details are no longer available.", show_alert=True)
+        return
+    when = str(event.get("created_at", "Unknown time")).replace("T", " ")[:19]
+    lines = [
+        "🔎 Schedule Run Details", "",
+        f"🕒 Time: {when}",
+        f"🗓️ Schedule: {event.get('schedule_name') or ('#' + str(event.get('schedule_id')) if event.get('schedule_id') else 'Unknown')}",
+        f"📢 Channel: {event.get('channel_name') or 'Unknown'}",
+        f"📄 Profile: {event.get('prompt_title') or event.get('prompt_id') or 'Unknown'}",
+        f"⚙️ Stage: {event.get('failure_stage') or 'Unknown'}",
+        f"❌ Error: {event.get('error_type') or 'Unknown'}",
+        "",
+        "🧾 Diagnostic:",
+        str(event.get("error_message") or "No detailed error message was recorded.")[:900],
+        "",
+        f"🔁 Retry attempts: {event.get('retry_attempts', 0)}",
+        f"📌 Retry result: {event.get('retry_outcome') or 'Not applicable'}",
+        "",
+        "ℹ️ Diagnostic metadata only. Content, prompts, and credentials are not stored.",
+    ]
+    keyboard = InlineKeyboardBuilder()
+    keyboard.button(text="⬅️ Schedule Analytics", callback_data=f"analytics:page:schedules:{period}")
+    keyboard.button(text="🏠 Main Menu", callback_data="home")
+    keyboard.adjust(1)
+    await callback.message.edit_text("\\n".join(lines), reply_markup=keyboard.as_markup(), parse_mode=None)
     await callback.answer()
 
 
@@ -4054,6 +4093,8 @@ async def schedule_worker(bot):
                     "last_error": "",
                 }, doc_ids=[schedule_id])
                 post_id = None
+                run_id = secrets.token_hex(8)
+                run_stage = "startup"
                 try:
                     status = await bot.send_message(
                         schedule["created_in_chat_id"],
@@ -4063,8 +4104,10 @@ async def schedule_worker(bot):
                         parse_mode=None,
                     )
                     if schedule.get("kind") == "news":
+                        run_stage = "news_collection_and_selection"
                         post_id = await generate_scheduled_news_post(status, schedule)
                     else:
+                        run_stage = "topic_selection"
                         post_id = P.insert({
                             "topic": "", "content": "", "status": "generating",
                             "automatic_topic": True, "system_message": schedule["system_message"],
@@ -4073,24 +4116,42 @@ async def schedule_worker(bot):
                             "draft_message_id": status.message_id,
                         })
                         await generate_automatic_post(status, post_id, edit=True)
+                    run_stage = "delivery"
                     await publish_scheduled_post(bot, post_id, schedule, status)
                 except Exception as error:
                     logging.exception("Scheduled publication %s failed", schedule_id)
-                    if post_id is not None:
-                        failed_post = P.get(doc_id=post_id)
-                        if failed_post:
-                            P.update(
-                                {
-                                    "status": "draft" if failed_post.get("content") else "failed",
-                                    "failure_reason": str(error)[:1000],
-                                },
-                                doc_ids=[post_id],
-                            )
-                    record_event(A, "schedule_failed", post=P.get(doc_id=post_id) if post_id is not None else {},
-                                 schedule_id=schedule_id, error_type=type(error).__name__)
+                    failed_post = P.get(doc_id=post_id) if post_id is not None else {}
+                    if failed_post:
+                        P.update(
+                            {
+                                "status": "draft" if failed_post.get("content") else "failed",
+                                "failure_reason": sanitize_error(error, limit=1000),
+                            },
+                            doc_ids=[post_id],
+                        )
+                    retry_attempts = int(getattr(error, "llm_retry_attempts", 0) or 0)
+                    failure_stage = (failed_post or {}).get("failure_stage") or run_stage
+                    channel = schedule.get("channel") or {}
+                    diagnostic_error = sanitize_error(error, limit=900)
+                    record_event(
+                        A, "schedule_failed", post=failed_post or {},
+                        schedule_id=schedule_id, schedule_name=schedule.get("name") or schedule.get("channel_name"),
+                        schedule_run_id=run_id, failure_stage=failure_stage,
+                        error_type=type(error).__name__, error_message=diagnostic_error,
+                        retry_attempts=retry_attempts,
+                        retry_outcome="exhausted" if retry_attempts else "not_retried",
+                        channel_name=channel.get("name") or schedule.get("channel_name"),
+                        platform=channel.get("platform", "telegram"),
+                        prompt_id=schedule.get("prompt_id") or schedule.get("news_profile_id"),
+                        prompt_title=schedule.get("prompt_title") or schedule.get("news_profile_title"),
+                        post_id=post_id,
+                    )
                     R.update({
-                        "last_error": str(error)[:1000],
+                        "last_error": diagnostic_error,
                         "last_failed_at": datetime.now().astimezone().isoformat(),
+                        "last_failure_stage": failure_stage,
+                        "last_failure_type": type(error).__name__,
+                        "last_failure_run_id": run_id,
                     }, doc_ids=[schedule_id])
                     try:
                         await bot.send_message(
