@@ -63,7 +63,7 @@ if BUNDLED_PROMPTS_DIR.is_dir():
                 fingerprint = 14695981039346656037
                 for character in existing_prompt:
                     fingerprint = ((fingerprint ^ ord(character)) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
-                if fingerprint == 0xC061C169B1D0AD31:
+                if fingerprint in {0xC061C169B1D0AD31, 0xB2AF16395EDC7140}:
                     shutil.copy2(bundled_prompt, target_prompt)
                     logging.info("Updated the untouched bundled Snake & Gopher prompt")
             except OSError:
@@ -74,7 +74,7 @@ if BUNDLED_PROMPTS_DIR.is_dir():
                 fingerprint = 14695981039346656037
                 for character in existing_prompt:
                     fingerprint = ((fingerprint ^ ord(character)) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
-                if fingerprint == 0xFC7112FBD7939C4D:
+                if fingerprint in {0xFC7112FBD7939C4D, 0x21135D83C18D52D7}:
                     shutil.copy2(bundled_prompt, target_prompt)
                     logging.info("Updated the untouched bundled AI Judge prompt")
             except OSError:
@@ -1659,11 +1659,12 @@ async def news_find_latest(callback):
         recent.append(item)
     recent.sort(key=lambda item: item.get("published_at") or "", reverse=True)
     recent = recent[:15]
+    candidate_count = len(recent)
     recent, ai_ranked, ranking_error = await rank_news_candidates(prompt, recent)
     if ranking_error:
         record_event(A, "news_ranking_failed", prompt_id=prompt_id, error=ranking_error[:240])
     elif ai_ranked:
-        record_event(A, "news_ranking_finished", prompt_id=prompt_id, candidate_count=len(recent))
+        record_event(A, "news_ranking_finished", prompt_id=prompt_id, candidate_count=candidate_count)
     visible = recent[:8]
     if not visible:
         detail = "\n".join(f"• {error['source']}: {error['error']}" for error in errors[:4])
