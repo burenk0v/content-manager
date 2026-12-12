@@ -23,11 +23,15 @@ DEFAULT_FEEDS = {
         {"name": "InfoQ Software Testing", "url": "https://feed.infoq.com/software_testing/news/"},
     ],
     "snakeandgopher": [
-        {"name": "Python Blog", "url": "https://blog.python.org/rss.xml"},
+        {"name": "Python Insider", "url": "https://blog.python.org/rss.xml"},
+        {"name": "Python Software Foundation", "url": "https://pyfound.blogspot.com/feeds/posts/default"},
         {"name": "Real Python", "url": "https://realpython.com/atom.xml"},
+        {"name": "PyCoder's Weekly", "url": "https://pycoders.com/feed"},
         {"name": "Go Blog", "url": "https://go.dev/blog/feed.atom"},
         {"name": "InfoQ Development", "url": "https://feed.infoq.com/development/"},
         {"name": "GitHub Blog", "url": "https://github.blog/all.atom"},
+        {"name": "Hacker News · Python", "url": "https://hnrss.org/newest?q=python"},
+        {"name": "Hacker News · Go", "url": "https://hnrss.org/newest?q=golang"},
     ],
 }
 
