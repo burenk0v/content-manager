@@ -1982,7 +1982,15 @@ def analytics_keyboard(period="30d", page="overview"):
     else:
         b.button(text="⬅️ Overview", callback_data=f"analytics:page:overview:{period}")
         b.button(text="🤖 Ask AI to assess analytics", callback_data=f"analytics:ai:{period}")
-        b.adjust(2, 1, 1)
+        b.adjust(2, 1)
+        if page == "schedules":
+            events, _ = analytics_snapshot(period)
+            failures = sorted((event for event in events if event.get("event_type") == "schedule_failed"), key=lambda event: event.get("created_at", ""), reverse=True)[:5]
+            for event in failures:
+                when = str(event.get("created_at", ""))[:16].replace("T", " ")
+                b.button(text="🔎 " + when + " · " + str(event.get("error_type", "Error"))[:30], callback_data=f"analytics:run:{event.doc_id}:{period}")
+            if failures:
+                b.adjust(2, 1, *([1] * len(failures)))
     b.button(text="🏠 Main Menu", callback_data="home")
     return b.as_markup()
 
