@@ -4147,7 +4147,7 @@ async def schedule_worker(bot):
                         schedule_run_id=run_id, failure_stage=failure_stage,
                         error_type=type(error).__name__, error_message=diagnostic_error,
                         retry_attempts=retry_attempts,
-                        retry_outcome="exhausted" if retry_attempts else "not_retried",
+                        retry_outcome=("exhausted" if getattr(error, "llm_retry_exhausted", False) else "retried_then_failed") if retry_attempts else "not_retried",
                         channel_name=channel.get("name") or schedule.get("channel_name"),
                         platform=channel.get("platform", "telegram"),
                         prompt_id=schedule.get("prompt_id") or schedule.get("news_profile_id"),
