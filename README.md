@@ -80,7 +80,7 @@ Open **News Research**, select a channel profile, then open **🗓️ News Sched
 
 ### Research news and generate an article
 
-News Research uses public RSS/Atom feeds only; it does not authenticate as a Telegram user or search Telegram posts. Feed collection records per-source failures and counts successful sources/items. Candidate ranking is optional: if the configured model returns malformed JSON or the ranking request fails, the bot reports the reason and safely falls back to newest-first ordering. Tracking query parameters and URL fragments are removed for cross-feed duplicate detection.
+News Research uses public RSS/Atom feeds only; it does not authenticate as a Telegram user or search Telegram posts. The Snake & Gopher defaults combine official Python/Go sources, curated Python coverage, general developer reporting, and keyword-filtered Hacker News feeds. Candidate ranking is an editorial gate: it prioritizes direct Python/Go relevance, significance, freshness, primary-source quality, and novelty, and may return no stories when all candidates are low-signal. If the configured model returns malformed JSON or the ranking request fails, the bot reports the reason and safely falls back to newest-first ordering. Tracking query parameters and URL fragments are removed for cross-feed duplicate detection.
 
 Article extraction first tries semantic article containers, then structured JSON-LD, and finally a conservative paragraph-rich HTML fallback for publishers that omit semantic markup. It still rejects pages without enough readable article text. HTTP errors identify whether the failed resource was a feed or an article page. Failed extraction attempts remain visible when the news item is reopened.
 
