@@ -2101,7 +2101,7 @@ async def show_schedule_run_details(callback):
     keyboard.button(text="⬅️ Schedule Analytics", callback_data=f"analytics:page:schedules:{period}")
     keyboard.button(text="🏠 Main Menu", callback_data="home")
     keyboard.adjust(1)
-    await callback.message.edit_text("\\n".join(lines), reply_markup=keyboard.as_markup(), parse_mode=None)
+    await callback.message.edit_text("\n".join(lines), reply_markup=keyboard.as_markup(), parse_mode=None)
     await callback.answer()
 
 
