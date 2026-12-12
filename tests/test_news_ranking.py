@@ -27,9 +27,10 @@ class NewsRankingTests(unittest.TestCase):
             [2, 0, 1],
         )
 
-    def test_rejects_empty_or_out_of_range_ranking(self):
-        with self.assertRaisesRegex(ValueError, "no valid candidate indices"):
-            parse_news_ranking_response('{"ranked_indices":[]}', 2)
+    def test_accepts_empty_ranking_when_no_story_is_relevant(self):
+        self.assertEqual(parse_news_ranking_response('{"ranked_indices":[]}', 2), [])
+
+    def test_rejects_out_of_range_ranking(self):
         with self.assertRaisesRegex(ValueError, "no valid candidate indices"):
             parse_news_ranking_response('{"ranked_indices":[99]}', 2)
 
