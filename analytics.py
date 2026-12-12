@@ -1,6 +1,7 @@
 """Small, local analytics helpers for Content Manager events."""
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+import re
 
 
 def record_event(table, event_type, *, post=None, **fields):
@@ -103,3 +104,19 @@ def format_average_score(score):
     if score is None:
         return "—"
     return f"{float(score) / 10:.1f}/10"
+
+
+_SECRET_PATTERNS = (
+    (re.compile(r"(?i)(authorization\\s*[:=]\\s*bearer\\s+)[^\\s,;]+"), r"\\1[REDACTED]"),
+    (re.compile(r"(?i)(api[_ -]?key|access[_ -]?token|client[_ -]?secret|token)(\\s*[:=]\\s*)[^\\s,;]+"), r"\\1\\2[REDACTED]"),
+    (re.compile(r"(?i)(x-api-key\\s*[:=]\\s*)[^\\s,;]+"), r"\\1[REDACTED]"),
+)
+
+
+def sanitize_error(error, limit=900):
+    """Return bounded diagnostic text with common credential patterns redacted."""
+    value = str(error or type(error).__name__).replace("\\r", " ").replace("\\n", " ")
+    for pattern, replacement in _SECRET_PATTERNS:
+        value = pattern.sub(replacement, value)
+    value = re.sub(r"https?://[^\\s?]+\\?[^\\s]+", "[URL with query redacted]", value)
+    return value[:limit]
