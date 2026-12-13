@@ -52,6 +52,10 @@ def parse_news_ranking_response(raw, candidate_count):
         if 0 <= value < candidate_count and value not in seen:
             valid.append(value)
             seen.add(value)
+    # An empty list is an intentional editorial decision: none of the
+    # discovered stories met the channel's relevance threshold.
+    if values == []:
+        return []
     if not valid:
         raise ValueError(
             "The ranking model returned no valid candidate indices "
