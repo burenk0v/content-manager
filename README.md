@@ -17,6 +17,7 @@ There is no web UI, HTTP API, Docker, PostgreSQL, or external database.
 - Browse saved drafts and published-topic history from the main menu.
 - View local analytics for Judge reviews and rewrites, completed/incomplete generation runs, topic suggestions and duplicate rejections, generation failures, cancellations, and publications by channel/platform (7/30/90 days or all time).
 - Discover recent channel-relevant news from configurable RSS/Atom feeds, rank candidates with the configured LLM, and generate source-grounded articles through the existing AI Judge workflow.
+- Create a separate weekly **Weekly Signal** digest schedule for news profiles. It collects the last seven days, filters already selected/published stories, verifies up to six article bodies, and generates one multi-story post through the selected System Message and AI Judge.
 - Create daily or weekly automatic publication schedules with a selected time, destination channel, and saved System Message. Scheduled posts are published only when the AI Judge approves them; unapproved drafts are retained for manual review. Schedules can be paused, resumed, and deleted.
 - Manage the prompt library in **Settings → System Messages**: view, edit, create, and delete prompts.
 - Configure an OpenAI-compatible provider or Anthropic, including the API Base URL, token, and model. Load available models or enter a model ID manually.

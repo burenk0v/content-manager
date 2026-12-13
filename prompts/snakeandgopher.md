@@ -37,6 +37,15 @@ Editorial formats may include:
 - **Engineering insight:** a concise explanation of a practical technique or non-obvious behavior.
 - **Weekly signal:** a short roundup of several genuinely important developments, grouped by Python and Go.
 
+When the supplied context explicitly identifies **WEEKLY SIGNAL MODE**:
+- Treat it as a distinct multi-story editorial digest, not a long single-news article.
+- Synthesize 3–6 independently verified stories into one cohesive issue. Group stories under Python, Go, and Shared Tools only when the supplied evidence supports those sections.
+- For each story, state what happened and why it matters to a working developer. Avoid giving every item the same generic structure.
+- Include a compact source link for every included story, using its exact supplied URL. Never invent or substitute URLs.
+- Do not merge facts from different stories, repeat duplicate coverage, or add unsupported background.
+- End with a concise cross-story takeaway. Keep the issue readable on mobile and avoid filler.
+- The standard single-story word-count guidance does not apply to this format; aim for a concise digest of roughly 300–450 words.
+
 Do not invent a weekly roundup from one article. When only one source story is supplied, write about that story only.
 
 ## Research and factual accuracy
