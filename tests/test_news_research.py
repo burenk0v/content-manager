@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, patch
 
 from news_research import (
     DEFAULT_FEEDS, clean_html, discover_feed_url, extract_article_content,
-    canonical_article_url, fetch_feed, parse_feed, parse_published,
+    canonical_article_url, fetch_feed, parse_feed, parse_published, _read_limited_body,
 )
 
 
@@ -164,7 +164,34 @@ class NewsResearchTests(unittest.TestCase):
 
 
 
+class _ChunkedContent:
+    def __init__(self, chunks):
+        self.chunks = chunks
+
+    async def iter_chunked(self, size):
+        for chunk in self.chunks:
+            yield chunk
+
+
+class _ChunkedResponse:
+    def __init__(self, chunks):
+        self.content = _ChunkedContent(chunks)
+
+
 class AsyncNewsResearchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_read_limited_body_consumes_all_response_chunks(self):
+        response = _ChunkedResponse([b"<feed><entry>", b"<title>Complete", b"</title></entry></feed>"])
+        body = await _read_limited_body(response, max_bytes=1024)
+        self.assertEqual(
+            body,
+            b"<feed><entry><title>Complete</title></entry></feed>",
+        )
+
+    async def test_read_limited_body_enforces_limit_across_chunks(self):
+        response = _ChunkedResponse([b"1234", b"5678"])
+        with self.assertRaisesRegex(ValueError, "safety limit"):
+            await _read_limited_body(response, max_bytes=6)
+
     @patch("news_research.validate_feed_url", new_callable=AsyncMock)
     @patch("news_research._read_public_url", new_callable=AsyncMock)
     @patch("news_research.asyncio.sleep", new_callable=AsyncMock)
