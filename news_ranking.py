@@ -62,3 +62,44 @@ def parse_news_ranking_response(raw, candidate_count):
             f"for {candidate_count} candidates."
         )
     return valid
+
+
+def build_empty_news_reason(
+    *, collected_count, unused_count, recent_count, candidate_count,
+    ranked_count, ai_ranked, ranking_error="",
+):
+    """Explain why a news search produced no selectable stories."""
+    message = "📭 No selectable news stories found."
+
+    if collected_count == 0:
+        reason = "No enabled feed returned any stories."
+    elif unused_count == 0:
+        reason = (
+            f"All {collected_count} collected stories were already selected "
+            "or published."
+        )
+    elif recent_count == 0:
+        reason = (
+            f"All {unused_count} unused stories are older than the 30-day "
+            "freshness window."
+        )
+    elif ai_ranked and not ranking_error and candidate_count and ranked_count == 0:
+        reason = (
+            f"The AI editor reviewed {candidate_count} recent candidates "
+            "and rejected all of them as insufficiently relevant."
+        )
+    elif ranking_error:
+        reason = "News candidates were found, but AI relevance ranking failed."
+    else:
+        reason = "No recent candidates were available for selection."
+
+    message += "\\n\\n🔎 Final reason: " + reason
+    message += (
+        "\\n📊 Pipeline: "
+        f"{collected_count} collected · {unused_count} unused · "
+        f"{recent_count} within 30 days · {candidate_count} reviewed · "
+        f"{ranked_count} selected"
+    )
+    if ranking_error:
+        message += "\\n\\n🤖 Relevance ranking unavailable: " + ranking_error[:220]
+    return message
