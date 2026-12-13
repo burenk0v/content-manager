@@ -1728,7 +1728,9 @@ async def news_find_latest(callback):
             except ValueError:
                 pass
         recent.append(item)
+    unused_count = len(visible)
     recent.sort(key=lambda item: item.get("published_at") or "", reverse=True)
+    recent_count = len(recent)
     recent = recent[:15]
     candidate_count = len(recent)
     recent, ai_ranked, ranking_error = await rank_news_candidates(prompt, recent)
@@ -1738,16 +1740,20 @@ async def news_find_latest(callback):
         record_event(A, "news_ranking_finished", prompt_id=prompt_id, candidate_count=candidate_count)
     visible = recent[:8]
     if not visible:
-        detail = "\n".join(f"• {error['source']}: {error['error']}" for error in errors[:4])
-        message = (
-            "📭 No stories met the Snake & Gopher editorial relevance threshold."
-            if ai_ranked and not ranking_error
-            else "📭 No new news items found in the configured feeds."
+        from news_ranking import build_empty_news_reason
+
+        message = build_empty_news_reason(
+            collected_count=len(items),
+            unused_count=unused_count,
+            recent_count=recent_count,
+            candidate_count=candidate_count,
+            ranked_count=len(recent),
+            ai_ranked=ai_ranked,
+            ranking_error=ranking_error,
         )
+        detail = "\n".join(f"• {error['source']}: {error['error']}" for error in errors[:4])
         if detail:
             message += "\n\n⚠️ Feed errors:\n" + detail
-        if ranking_error:
-            message += "\n\n🤖 Relevance ranking unavailable: " + ranking_error[:220]
         await callback.message.edit_text(
             message, reply_markup=news_prompt_keyboard_actions(prompt_id), parse_mode=None,
         )
