@@ -251,7 +251,7 @@ class AsyncNewsResearchTests(unittest.IsolatedAsyncioTestCase):
             "<link>https://www.python.org/downloads/release/python-3153/</link>"
             "</item></channel></rss>"
         )
-        validate_mock.side_effect = lambda value: asyncio.sleep(0, result=value)
+        validate_mock.return_value = url
         read_mock.side_effect = [
             asyncio.TimeoutError(),
             asyncio.TimeoutError(),
