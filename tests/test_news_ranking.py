@@ -34,6 +34,45 @@ class NewsRankingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no valid candidate indices"):
             parse_news_ranking_response('{"ranked_indices":[99]}', 2)
 
+    def test_empty_news_reason_identifies_ai_editor_rejection(self):
+        from news_ranking import build_empty_news_reason
+
+        message = build_empty_news_reason(
+            collected_count=42, unused_count=20, recent_count=12,
+            candidate_count=12, ranked_count=0, ai_ranked=True,
+        )
+        self.assertIn("AI editor reviewed 12 recent candidates", message)
+        self.assertIn("42 collected · 20 unused · 12 within 30 days · 12 reviewed · 0 selected", message)
+
+    def test_empty_news_reason_identifies_already_used_stories(self):
+        from news_ranking import build_empty_news_reason
+
+        message = build_empty_news_reason(
+            collected_count=8, unused_count=0, recent_count=0,
+            candidate_count=0, ranked_count=0, ai_ranked=False,
+        )
+        self.assertIn("All 8 collected stories were already selected or published", message)
+
+    def test_empty_news_reason_identifies_stale_stories(self):
+        from news_ranking import build_empty_news_reason
+
+        message = build_empty_news_reason(
+            collected_count=10, unused_count=6, recent_count=0,
+            candidate_count=0, ranked_count=0, ai_ranked=False,
+        )
+        self.assertIn("All 6 unused stories are older than the 30-day freshness window", message)
+
+    def test_empty_news_reason_identifies_empty_feeds_and_ranking_failure(self):
+        from news_ranking import build_empty_news_reason
+
+        message = build_empty_news_reason(
+            collected_count=0, unused_count=0, recent_count=0,
+            candidate_count=0, ranked_count=0, ai_ranked=False,
+            ranking_error="TimeoutError",
+        )
+        self.assertIn("No enabled feed returned any stories", message)
+        self.assertIn("Relevance ranking unavailable: TimeoutError", message)
+
     def test_rejects_non_json_and_trailing_content(self):
         with self.assertRaisesRegex(ValueError, "did not return a JSON object"):
             parse_news_ranking_response("No JSON here", 2)
