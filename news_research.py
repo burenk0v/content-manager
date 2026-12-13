@@ -347,38 +347,38 @@ async def fetch_feed(session, source):
             else:
                 try:
                     items = parse_feed(body, source.get("name") or urlparse(final_url).netloc, final_url)
-            except ValueError as parse_error:
-                # Some publishers expose an HTML landing page with an advertised
-                # RSS/Atom URL instead of serving the feed at the supplied URL.
-                discovered = discover_feed_url(body, final_url) if (
-                    "html" in content_type or "<html" in body[:1000].lower()
-                ) else ""
-                if not discovered:
-                    # A truncated response can still look like a completed HTTP
-                    # response to the client. Retry malformed XML once before
-                    # reporting it as a persistent publisher/feed problem.
-                    if "not valid RSS/Atom XML" in str(parse_error) and attempt == 0:
-                        await asyncio.sleep(1.0)
-                        continue
-                    preview = re.sub(r"\s+", " ", body[:160]).strip()
-                    tail = re.sub(r"\\s+", " ", body[-160:]).strip()
-                    preview = "".join(char for char in preview if char.isprintable())[:120]
-                    tail = "".join(char for char in tail if char.isprintable())[:120]
-                    body_length = len(body)
-                    detail = (
-                        f" (response: {body_length} chars; tail: {tail or '[empty]'}; "
-                        f"{content_type or 'unknown content type'}"
+                except ValueError as parse_error:
+                    # Some publishers expose an HTML landing page with an advertised
+                    # RSS/Atom URL instead of serving the feed at the supplied URL.
+                    discovered = discover_feed_url(body, final_url) if (
+                        "html" in content_type or "<html" in body[:1000].lower()
+                    ) else ""
+                    if not discovered:
+                        # A truncated response can still look like a completed HTTP
+                        # response to the client. Retry malformed XML once before
+                        # reporting it as a persistent publisher/feed problem.
+                        if "not valid RSS/Atom XML" in str(parse_error) and attempt == 0:
+                            await asyncio.sleep(1.0)
+                            continue
+                        preview = re.sub(r"\s+", " ", body[:160]).strip()
+                        tail = re.sub(r"\\s+", " ", body[-160:]).strip()
+                        preview = "".join(char for char in preview if char.isprintable())[:120]
+                        tail = "".join(char for char in tail if char.isprintable())[:120]
+                        body_length = len(body)
+                        detail = (
+                            f" (response: {body_length} chars; tail: {tail or '[empty]'}; "
+                            f"{content_type or 'unknown content type'}"
+                        )
+                        if preview:
+                            detail += f"; start: {preview}"
+                        detail += ")"
+                        raise ValueError(str(parse_error) + detail) from parse_error
+                    body, final_url, content_type = await _read_public_url(
+                        session, discovered, max_bytes=2_000_000, timeout=timeout, resource_label="discovered feed"
                     )
-                    if preview:
-                        detail += f"; start: {preview}"
-                    detail += ")"
-                    raise ValueError(str(parse_error) + detail) from parse_error
-                body, final_url, content_type = await _read_public_url(
-                    session, discovered, max_bytes=2_000_000, timeout=timeout, resource_label="discovered feed"
-                )
-                items = parse_feed(
-                    body, source.get("name") or urlparse(final_url).netloc, final_url
-                )
+                    items = parse_feed(
+                        body, source.get("name") or urlparse(final_url).netloc, final_url
+                    )
             if not items:
                 raise ValueError(
                     f"No RSS/Atom entries found ({content_type or 'unknown content type'})."
