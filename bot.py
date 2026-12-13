@@ -34,6 +34,7 @@ from linkedin_formatting import linkedin_plain_text
 from scheduling import next_run_at, WEEKDAYS, judge_approved_for_auto_publish
 from analytics import record_event, filtered_events, summarize, format_average_score, sanitize_error
 from news_ranking import parse_news_ranking_response
+from news_digest import filter_recent_unpublished_items
 from news_research import collect_news, validate_feed_url, fetch_article_excerpt, DEFAULT_FEEDS
 from judge_response import parse_judge_response as parse_judge_json
 from generation_feedback import build_regeneration_prompt
@@ -3865,6 +3866,27 @@ async def schedule_channel(callback):
         "channel_name": channel.get("name", "Channel"),
         "channel": dict(channel),
     }, doc_ids=[schedule_id])
+    if schedule.get("kind") == "news_digest":
+        preset = next((p for p in load_prompt_presets() if p["id"] == schedule.get("news_profile_id")), None)
+        if not preset:
+            await callback.answer("News profile not found.", show_alert=True)
+            return
+        updated = dict(R.get(doc_id=schedule_id))
+        updated.update({
+            "prompt_id": preset["id"], "prompt_title": preset["title"],
+            "system_message": preset["content"], "enabled": True,
+        })
+        updated["next_run"] = next_run_at(
+            updated["frequency"], updated["run_time"], updated.get("weekday")
+        ).isoformat()
+        R.update(updated, doc_ids=[schedule_id])
+        await callback.message.edit_text(
+            "✅ Weekly Signal schedule created and enabled.\\n\\n"
+            + schedule_details(R.get(doc_id=schedule_id)),
+            reply_markup=schedule_item_keyboard(schedule_id, True), parse_mode=None,
+        )
+        await callback.answer("Weekly Signal schedule saved.")
+        return
     keyboard = InlineKeyboardBuilder()
     for index, preset in enumerate(load_prompt_presets()):
         keyboard.button(
@@ -3951,9 +3973,12 @@ async def toggle_schedule(callback):
 @dp.callback_query(F.data.startswith("schedules:delete:"))
 async def delete_schedule(callback):
     schedule_id = int(callback.data.rsplit(":", 1)[1])
+    schedule = R.get(doc_id=schedule_id)
     R.remove(doc_ids=[schedule_id])
+    back = (news_schedules_keyboard(schedule.get("news_profile_id"))
+            if schedule and schedule.get("kind") in {"news", "news_digest"} else schedules_keyboard())
     await callback.message.edit_text(
-        "🗑️ Schedule deleted.", reply_markup=schedules_keyboard(), parse_mode=None
+        "🗑️ Schedule deleted.", reply_markup=back, parse_mode=None
     )
     await callback.answer()
 
@@ -3961,10 +3986,13 @@ async def delete_schedule(callback):
 @dp.callback_query(F.data.startswith("schedules:cancel:"))
 async def cancel_schedule_setup(callback, state: FSMContext):
     schedule_id = int(callback.data.rsplit(":", 1)[1])
+    schedule = R.get(doc_id=schedule_id)
     R.remove(doc_ids=[schedule_id])
     await state.clear()
+    back = (news_schedules_keyboard(schedule.get("news_profile_id"))
+            if schedule and schedule.get("kind") in {"news", "news_digest"} else schedules_keyboard())
     await callback.message.edit_text(
-        "❌ Schedule setup cancelled.", reply_markup=schedules_keyboard(), parse_mode=None
+        "❌ Schedule setup cancelled.", reply_markup=back, parse_mode=None
     )
     await callback.answer()
 
@@ -4191,22 +4219,12 @@ async def generate_scheduled_news_digest_post(status_message, schedule):
 
         if record.get("selected_at") or record.get("published_at_use"):
             continue
-        published = record.get("published_at")
-        if not published:
-            continue
-        try:
-            published_at = datetime.fromisoformat(published.replace("Z", "+00:00"))
-            if published_at.tzinfo is None:
-                published_at = published_at.replace(tzinfo=timezone.utc)
-        except (TypeError, ValueError):
-            continue
-        if published_at < cutoff or published_at > now + timedelta(minutes=10):
-            continue
         if not find_duplicate_topic(record.get("title", "")):
             available.append(record)
 
-    available.sort(key=lambda item: item.get("published_at") or "", reverse=True)
-    available = available[:15]
+    available = filter_recent_unpublished_items(
+        available, now=now, lookback_days=7, max_items=15
+    )
     if len(available) < 3:
         raise ValueError(
             f"Weekly Signal needs at least 3 recent, unpublished stories; found {len(available)}."
@@ -4226,14 +4244,17 @@ async def generate_scheduled_news_digest_post(status_message, schedule):
     extraction_errors = []
     for item in ranked:
         try:
-            article = await fetch_article_excerpt(item.get("url", ""))
+            try:
+                article = await fetch_article_excerpt(item.get("url", ""))
+            except Exception:
+                article = {"text": ""}
             if len(article.get("text", "")) < 350:
                 body = str(item.get("full_content") or "").strip()
                 if len(body) >= 1200:
                     article = {
-                        "title": item.get("title", ""), "text": body[:6000],
+                        "title": item.get("title", ""), "text": body[:3500],
                         "extraction_method": "RSS full content fallback",
-                        "character_count": min(len(body), 6000), "url": item.get("url", ""),
+                        "character_count": min(len(body), 3500), "url": item.get("url", ""),
                     }
                 else:
                     raise ValueError("The extracted article body is too short.")
@@ -4275,7 +4296,7 @@ async def generate_scheduled_news_digest_post(status_message, schedule):
             "SOURCE URL: " + source_url,
             "ARTICLE TITLE: " + (article.get("title") or item.get("title", "")),
             "EXTRACTION METHOD: " + article.get("extraction_method", "unknown"),
-            "ARTICLE BODY:\n" + article["text"][:5200],
+            "ARTICLE BODY:\n" + article["text"][:3500],
         ])
         selected_ids.append(item["doc_id"])
 
