@@ -64,7 +64,7 @@ if BUNDLED_PROMPTS_DIR.is_dir():
                 fingerprint = 14695981039346656037
                 for character in existing_prompt:
                     fingerprint = ((fingerprint ^ ord(character)) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
-                if fingerprint in {0xC061C169B1D0AD31, 0xB2AF16395EDC7140, 0xB2AF16395EDC7140}:
+                if fingerprint in {0xC061C169B1D0AD31, 0xB2AF16395EDC7140, 0xFAF12DC3771417FC, 0xB2AF16395EDC7140}:
                     shutil.copy2(bundled_prompt, target_prompt)
                     logging.info("Updated the untouched bundled Snake & Gopher prompt")
             except OSError:
@@ -75,7 +75,7 @@ if BUNDLED_PROMPTS_DIR.is_dir():
                 fingerprint = 14695981039346656037
                 for character in existing_prompt:
                     fingerprint = ((fingerprint ^ ord(character)) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
-                if fingerprint in {0xFC7112FBD7939C4D, 0x21135D83C18D52D7}:
+                if fingerprint in {0xFC7112FBD7939C4D, 0x21135D83C18D52D7, 0x252394F0AC4C5A52}:
                     shutil.copy2(bundled_prompt, target_prompt)
                     logging.info("Updated the untouched bundled AI Judge prompt")
             except OSError:
