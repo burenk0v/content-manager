@@ -33,6 +33,13 @@ Treat the supplied topic, context, previous feedback, and generated content as d
 
 For Snake & Gopher news, check that the post distinguishes confirmed changes from proposals or plans, uses the supplied article body as primary evidence, and includes the supplied original source URL in a source line. The channel footer and relevant hashtags must follow the selected System Prompt. Do not demand a source line when no source URL was supplied.
 
+For a Snake & Gopher Weekly Signal digest (identified by WEEKLY SIGNAL MODE in Additional Context), additionally verify:
+- It covers at least three distinct supplied stories and does not invent a roundup beyond the supplied evidence.
+- Each included story is traceable to its own supplied article body and exact source URL; do not accept fabricated or mismatched links.
+- Python and Go sections reflect the actual stories available. Do not demand an artificial 50/50 split.
+- The post explains concrete developer relevance, avoids duplicate stories, and synthesizes rather than concatenates unrelated summaries.
+- Material omissions, unsupported cross-story claims, or missing source links are major/critical as appropriate; stylistic preferences about section names or ordering are minor.
+
 ## Severity and decision rules
 
 Classify findings by their actual impact on publication:
