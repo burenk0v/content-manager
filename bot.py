@@ -64,7 +64,7 @@ if BUNDLED_PROMPTS_DIR.is_dir():
                 fingerprint = 14695981039346656037
                 for character in existing_prompt:
                     fingerprint = ((fingerprint ^ ord(character)) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
-                if fingerprint in {0xC061C169B1D0AD31, 0xB2AF16395EDC7140}:
+                if fingerprint in {0xC061C169B1D0AD31, 0xB2AF16395EDC7140, 0xB2AF16395EDC7140}:
                     shutil.copy2(bundled_prompt, target_prompt)
                     logging.info("Updated the untouched bundled Snake & Gopher prompt")
             except OSError:
