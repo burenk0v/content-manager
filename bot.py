@@ -64,7 +64,7 @@ if BUNDLED_PROMPTS_DIR.is_dir():
                 fingerprint = 14695981039346656037
                 for character in existing_prompt:
                     fingerprint = ((fingerprint ^ ord(character)) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
-                if fingerprint in {0xC061C169B1D0AD31, 0xB2AF16395EDC7140, 0xFAF12DC3771417FC, 0xB2AF16395EDC7140}:
+                if fingerprint in {0xC061C169B1D0AD31, 0xB2AF16395EDC7140, 0xFAF12DC3771417FC}:
                     shutil.copy2(bundled_prompt, target_prompt)
                     logging.info("Updated the untouched bundled Snake & Gopher prompt")
             except OSError:
@@ -1350,8 +1350,11 @@ def news_schedules_keyboard(prompt_id):
     items = [item for item in R.all() if item.get("kind") in {"news", "news_digest"} and item.get("news_profile_id") == prompt_id]
     for item in sorted(items, key=lambda row: (row.get("run_time", ""), row.get("frequency", ""))):
         status = "🟢" if item.get("enabled") else "⏸️"
-        keyboard.button(text=f"{status} {item.get('run_time', '--:--')} · {item.get('channel_name', 'Unknown')}"[:60],
-                        callback_data=f"schedules:view:{item.doc_id}")
+        kind = "Weekly Signal" if item.get("kind") == "news_digest" else "News"
+        keyboard.button(
+            text=f"{status} {kind} · {item.get('run_time', '--:--')} · {item.get('channel_name', 'Unknown')}"[:60],
+            callback_data=f"schedules:view:{item.doc_id}",
+        )
     keyboard.button(text="⬅️ Back", callback_data=f"nr:p:{prompt_id}")
     keyboard.adjust(1)
     return keyboard.as_markup()
