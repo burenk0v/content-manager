@@ -1254,6 +1254,38 @@ def ensure_news_sources(prompt_id):
                         doc_ids=[legacy_source.doc_id],
                     )
 
+    # Replace the unavailable hnrss.org endpoints with the public Algolia
+    # Hacker News Search API. Migrate only sources that still use the old URLs,
+    # preserving user deletions and any custom source configuration.
+    if prompt_id == "snakeandgopher":
+        hacker_news_feed_migrations = (
+            (
+                "https://hnrss.org/newest?q=python",
+                "Hacker News · Python",
+                "https://hn.algolia.com/api/v1/search_by_date?query=python&tags=story&hitsPerPage=100",
+            ),
+            (
+                "https://hnrss.org/newest?q=golang",
+                "Hacker News · Go",
+                "https://hn.algolia.com/api/v1/search_by_date?query=golang&tags=story&hitsPerPage=100",
+            ),
+        )
+        for old_url, source_name, new_url in hacker_news_feed_migrations:
+            old_source = NS.get(
+                (Q.prompt_id == prompt_id) & (Q.url == old_url)
+            )
+            if old_source:
+                new_source = NS.get(
+                    (Q.prompt_id == prompt_id) & (Q.url == new_url)
+                )
+                if new_source:
+                    NS.remove(doc_ids=[old_source.doc_id])
+                else:
+                    NS.update(
+                        {"name": source_name, "url": new_url},
+                        doc_ids=[old_source.doc_id],
+                    )
+
     # Replace the retired Test & Code podcast feed in existing installations.
     # It is an archived show (final episode in August 2025), not a current QA news feed.
     if prompt_id == "pyqa":
