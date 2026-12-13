@@ -240,6 +240,18 @@ def discover_feed_url(html_text, page_url):
     return ""
 
 
+async def _read_limited_body(response, max_bytes):
+    """Read a complete streamed response while enforcing a hard size limit."""
+    body = bytearray()
+    async for chunk in response.content.iter_chunked(64 * 1024):
+        if len(body) + len(chunk) > max_bytes:
+            raise ValueError(
+                f"The response exceeds the {max_bytes // 1_000_000} MB safety limit."
+            )
+        body.extend(chunk)
+    return bytes(body)
+
+
 async def _read_public_url(session, url, *, max_bytes, timeout, resource_label="resource"):
     """Fetch with validated, manually-followed redirects to prevent SSRF."""
     current = await validate_feed_url(url)
@@ -260,16 +272,8 @@ async def _read_public_url(session, url, *, max_bytes, timeout, resource_label="
                     f"{resource_label.capitalize()} returned HTTP {response.status} "
                     f"({response.headers.get('Content-Type', 'unknown content type')})."
                 )
-            # Stream until EOF. StreamReader.read(n) may return as soon as
-            # one chunk is available, even when more response bytes are pending.
-            body_buffer = bytearray()
-            async for chunk in response.content.iter_chunked(64 * 1024):
-                if len(body_buffer) + len(chunk) > max_bytes:
-                    raise ValueError(
-                        f"The response exceeds the {max_bytes // 1_000_000} MB safety limit."
-                    )
-                body_buffer.extend(chunk)
-            body = bytes(body_buffer)
+            # Stream until EOF: read(n) may return before the full body arrives.
+            body = await _read_limited_body(response, max_bytes)
             charset = response.charset or "utf-8"
             content_type = response.headers.get("Content-Type", "").lower()
             try:
