@@ -30,8 +30,8 @@ DEFAULT_FEEDS = {
         {"name": "Go Blog", "url": "https://go.dev/blog/feed.atom"},
         {"name": "InfoQ Development", "url": "https://feed.infoq.com/development/"},
         {"name": "GitHub Blog", "url": "https://github.blog/all.atom"},
-        {"name": "Hacker News · Python", "url": "https://hnrss.org/newest?q=python"},
-        {"name": "Hacker News · Go", "url": "https://hnrss.org/newest?q=golang"},
+        {"name": "Hacker News · Python", "url": "https://hn.algolia.com/api/v1/search_by_date?query=python&tags=story&hitsPerPage=100"},
+        {"name": "Hacker News · Go", "url": "https://hn.algolia.com/api/v1/search_by_date?query=golang&tags=story&hitsPerPage=100"},
     ],
 }
 
@@ -186,6 +186,53 @@ def parse_feed(xml_text, source_name="", source_url=""):
     return result
 
 
+def parse_hn_algolia(payload, source_name="", source_url=""):
+    """Normalize public Hacker News Search API results into feed items."""
+    try:
+        document = json.loads(payload)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Hacker News search returned invalid JSON.") from error
+    hits = document.get("hits") if isinstance(document, dict) else None
+    if not isinstance(hits, list):
+        raise ValueError("Hacker News search response did not contain a hits list.")
+
+    result = []
+    for hit in hits[:100]:
+        if not isinstance(hit, dict):
+            continue
+        title = clean_html(hit.get("title") or hit.get("story_title") or "", 300)
+        item_id = hit.get("objectID") or hit.get("story_id")
+        if not title or not item_id:
+            continue
+        article_url = (hit.get("url") or "").strip()
+        discussion_url = f"https://news.ycombinator.com/item?id={item_id}"
+        url = article_url if article_url.startswith(("https://", "http://")) else discussion_url
+        story_text = clean_html(hit.get("story_text") or "", 2400)
+        points = hit.get("points")
+        comments = hit.get("num_comments")
+        metadata = []
+        if isinstance(points, int):
+            metadata.append(f"{points} points")
+        if isinstance(comments, int):
+            metadata.append(f"{comments} comments")
+        summary = story_text or (
+            "Hacker News discussion" + (f" · {', '.join(metadata)}" if metadata else "")
+        )
+        result.append({
+            "title": title,
+            "url": url,
+            "discussion_url": discussion_url,
+            "summary": summary,
+            "full_content": "",
+            "published_at": parse_published(hit.get("created_at") or ""),
+            "source_name": source_name or "Hacker News",
+            "source_url": source_url,
+            "guid": str(item_id)[:500],
+            "item_key": hashlib.sha256(canonical_article_url(url).encode("utf-8")).hexdigest(),
+        })
+    return result
+
+
 async def validate_feed_url(url):
     parsed = urlparse((url or "").strip())
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
@@ -293,8 +340,13 @@ async def fetch_feed(session, source):
             body, final_url, content_type = await _read_public_url(
                 session, url, max_bytes=2_000_000, timeout=timeout, resource_label="feed"
             )
-            try:
-                items = parse_feed(body, source.get("name") or urlparse(final_url).netloc, final_url)
+            if urlparse(final_url).hostname == "hn.algolia.com":
+                items = parse_hn_algolia(
+                    body, source.get("name") or "Hacker News", final_url
+                )
+            else:
+                try:
+                    items = parse_feed(body, source.get("name") or urlparse(final_url).netloc, final_url)
             except ValueError as parse_error:
                 # Some publishers expose an HTML landing page with an advertised
                 # RSS/Atom URL instead of serving the feed at the supplied URL.
@@ -338,6 +390,26 @@ async def fetch_feed(session, source):
                 await asyncio.sleep(1.0)
                 continue
             if isinstance(error, asyncio.TimeoutError):
+                # The official Python releases feed is hosted separately from
+                # the Python Insider blog and can keep useful release news
+                # flowing when blog.python.org is unreachable from this host.
+                if urlparse(url).hostname == "blog.python.org":
+                    fallback_url = "https://www.python.org/downloads/feed.rss"
+                    fallback_timeout = aiohttp.ClientTimeout(
+                        total=12, connect=5, sock_read=8
+                    )
+                    try:
+                        fallback_body, fallback_final_url, _ = await _read_public_url(
+                            session, fallback_url, max_bytes=2_000_000,
+                            timeout=fallback_timeout, resource_label="Python releases fallback"
+                        )
+                        fallback_items = parse_feed(
+                            fallback_body, "Python Releases (fallback)", fallback_final_url
+                        )
+                        if fallback_items:
+                            return fallback_items
+                    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                        pass
                 raise ValueError("Connection timed out after retrying (25 seconds per attempt).") from error
             raise ValueError(f"Network error after retrying: {type(error).__name__}: {error}") from error
     raise ValueError(f"Could not fetch feed: {last_error}")
