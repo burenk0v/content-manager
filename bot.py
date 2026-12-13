@@ -3095,6 +3095,9 @@ async def cancel_draft(callback, bot: Bot):
         await callback.answer("⚠️ This draft has already been deleted.")
         return
     record_event(A, "draft_cancelled", post=post)
+    news_item_ids = post.get("news_item_ids") or ([post["news_item_id"]] if post.get("news_item_id") else [])
+    for news_item_id in news_item_ids:
+        NI.update({"selected_at": ""}, doc_ids=[news_item_id])
     P.remove(doc_ids=[post_id])
     cleanup_post_image(post)
 
@@ -3245,6 +3248,9 @@ async def publish_generated(callback, bot: Bot):
         H.insert({"topic": post["topic"], "normalized_topic": normalize_topic(post["topic"]), "content": post["content"], "channel_id": history_channel_id, "channel_name": channel["name"], "published_message_id": published_id, "published_at": published_at})
         record_event(A, "published", post=post, channel_name=channel.get("name", "Channel"),
                      platform=channel.get("platform", "telegram"), scheduled=False)
+        news_item_ids = post.get("news_item_ids") or ([post["news_item_id"]] if post.get("news_item_id") else [])
+        for news_item_id in news_item_ids:
+            NI.update({"published_at_use": published_at}, doc_ids=[news_item_id])
         # The publication is now safely stored in history; remove the transient draft.
         P.remove(doc_ids=[post_id])
         cleanup_post_image(post)
