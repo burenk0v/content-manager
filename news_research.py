@@ -260,9 +260,16 @@ async def _read_public_url(session, url, *, max_bytes, timeout, resource_label="
                     f"{resource_label.capitalize()} returned HTTP {response.status} "
                     f"({response.headers.get('Content-Type', 'unknown content type')})."
                 )
-            body = await response.content.read(max_bytes + 1)
-            if len(body) > max_bytes:
-                raise ValueError(f"The response exceeds the {max_bytes // 1_000_000} MB safety limit.")
+            # Stream until EOF. StreamReader.read(n) may return as soon as
+            # one chunk is available, even when more response bytes are pending.
+            body_buffer = bytearray()
+            async for chunk in response.content.iter_chunked(64 * 1024):
+                if len(body_buffer) + len(chunk) > max_bytes:
+                    raise ValueError(
+                        f"The response exceeds the {max_bytes // 1_000_000} MB safety limit."
+                    )
+                body_buffer.extend(chunk)
+            body = bytes(body_buffer)
             charset = response.charset or "utf-8"
             content_type = response.headers.get("Content-Type", "").lower()
             try:
