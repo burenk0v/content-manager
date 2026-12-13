@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, patch
 
 from news_research import (
     DEFAULT_FEEDS, clean_html, discover_feed_url, extract_article_content,
-    canonical_article_url, fetch_feed, parse_feed, parse_published, _read_limited_body,
+    canonical_article_url, fetch_feed, parse_feed, parse_hn_algolia, parse_published, _read_limited_body,
 )
 
 
@@ -55,6 +55,33 @@ class NewsResearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"line \d+, column \d+"):
             parse_feed("<rss><channel><item><title>Broken</channel></rss>")
 
+    def test_parse_hacker_news_algolia_results(self):
+        payload = """{
+            "hits": [{
+                "objectID": "123",
+                "title": "Python 3.15 performance improvements",
+                "url": "https://example.com/python-315",
+                "created_at": "2026-12-12T10:00:00Z",
+                "points": 42,
+                "num_comments": 18
+            }]
+        }"""
+        items = parse_hn_algolia(
+            payload, "Hacker News · Python",
+            "https://hn.algolia.com/api/v1/search_by_date?query=python"
+        )
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "Python 3.15 performance improvements")
+        self.assertEqual(items[0]["url"], "https://example.com/python-315")
+        self.assertEqual(items[0]["discussion_url"], "https://news.ycombinator.com/item?id=123")
+        self.assertIn("42 points", items[0]["summary"])
+        self.assertIn("2026-12-12", items[0]["published_at"])
+
+    def test_parse_hacker_news_uses_discussion_url_without_external_link(self):
+        payload = """{"hits":[{"objectID":"456","title":"Show HN: Go tool","created_at":"2026-12-12T10:00:00Z"}]}"""
+        item = parse_hn_algolia(payload)[0]
+        self.assertEqual(item["url"], "https://news.ycombinator.com/item?id=456")
+
     def test_parse_atom_link_and_date(self):
         feed = """<feed xmlns="http://www.w3.org/2005/Atom"><entry>
         <title>Go release</title><link href="https://go.dev/blog/release"/>
@@ -96,6 +123,8 @@ class NewsResearchTests(unittest.TestCase):
         self.assertIn("https://realpython.com/atom.xml", urls)
         self.assertIn("https://feed.infoq.com/development/", urls)
         self.assertIn("https://github.blog/all.atom", urls)
+        self.assertTrue(any("hn.algolia.com/api/v1/search_by_date" in url for url in urls))
+        self.assertFalse(any("hnrss.org" in url for url in urls))
 
     def test_pyqa_defaults_use_current_testing_news_not_archived_podcast(self):
         sources = DEFAULT_FEEDS["pyqa"]
@@ -191,6 +220,47 @@ class AsyncNewsResearchTests(unittest.IsolatedAsyncioTestCase):
         response = _ChunkedResponse([b"1234", b"5678"])
         with self.assertRaisesRegex(ValueError, "safety limit"):
             await _read_limited_body(response, max_bytes=6)
+
+    @patch("news_research.validate_feed_url", new_callable=AsyncMock)
+    @patch("news_research._read_public_url", new_callable=AsyncMock)
+    async def test_fetch_feed_parses_hacker_news_json(self, read_mock, validate_mock):
+        url = "https://hn.algolia.com/api/v1/search_by_date?query=python&tags=story&hitsPerPage=100"
+        validate_mock.return_value = url
+        read_mock.return_value = (
+            '{"hits":[{"objectID":"789","title":"Python tooling update",'
+            '"url":"https://example.com/tooling","created_at":"2026-12-12T10:00:00Z"}]}',
+            url,
+            "application/json",
+        )
+        items = await fetch_feed(
+            object(), {"url": url, "name": "Hacker News · Python"}
+        )
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "Python tooling update")
+
+    @patch("news_research.validate_feed_url", new_callable=AsyncMock)
+    @patch("news_research._read_public_url", new_callable=AsyncMock)
+    @patch("news_research.asyncio.sleep", new_callable=AsyncMock)
+    async def test_python_blog_timeout_uses_python_releases_fallback(
+        self, sleep_mock, read_mock, validate_mock
+    ):
+        url = "https://blog.python.org/rss.xml"
+        fallback_url = "https://www.python.org/downloads/feed.rss"
+        fallback_feed = (
+            "<rss><channel><item><title>Python 3.15.3 released</title>"
+            "<link>https://www.python.org/downloads/release/python-3153/</link>"
+            "</item></channel></rss>"
+        )
+        validate_mock.side_effect = lambda value: asyncio.sleep(0, result=value)
+        read_mock.side_effect = [
+            asyncio.TimeoutError(),
+            asyncio.TimeoutError(),
+            (fallback_feed, fallback_url, "application/rss+xml"),
+        ]
+        items = await fetch_feed(object(), {"url": url, "name": "Python Insider"})
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["source_name"], "Python Releases (fallback)")
+        self.assertEqual(read_mock.await_count, 3)
 
     @patch("news_research.validate_feed_url", new_callable=AsyncMock)
     @patch("news_research._read_public_url", new_callable=AsyncMock)
