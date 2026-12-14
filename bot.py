@@ -312,6 +312,7 @@ def settings_kb():
     )
     b.button(text="🌐 Base URL", callback_data="cfg:base")
     b.button(text="🔑 API Token", callback_data="cfg:key")
+    b.button(text="🔎 Tavily Search API", callback_data="cfg:tavily")
     b.button(text="🤖 Model", callback_data="cfg:model")
     b.button(text="📄 System Messages", callback_data="prompts:list")
     b.button(text="📢 Publishing Channels", callback_data="channels")
@@ -427,11 +428,12 @@ async def image_token_save(message, state: FSMContext, bot: Bot):
 
 def setting_page(key):
     labels = {
-        "base": "🌐 API Base URL", "key": "🔑 API Token", "model": "🤖 Model",
+        "base": "🌐 API Base URL", "key": "🔑 API Token", "model": "🤖 Model", "tavily": "🔎 Tavily Search API Key",
     }
     values = {
         "base": get("base_url") or "not set",
         "key": token_label(),
+        "tavily": (get("tavily_api_key")[:4] + "••••" + get("tavily_api_key")[-4:]) if len(get("tavily_api_key")) > 8 else ("set" if get("tavily_api_key") else "not set"),
         "model": get("model") or "not set",
     }
     b = InlineKeyboardBuilder()
@@ -606,6 +608,7 @@ async def configure_setting(callback, state: FSMContext):
         "base": (Form.base, "Send the API Base URL for the selected provider."),
         "key": (Form.key, "Send the API token. Your message will be deleted where possible."),
         "model": (Form.model, "Send the exact model ID used by your provider."),
+        "tavily": (Form.tavily_key, "Send your Tavily Search API key. Your message will be deleted where possible."),
     }
     if len(parts) == 3 and parts[2] == "edit" and key in prompts:
         next_state, prompt = prompts[key]
@@ -874,6 +877,11 @@ async def key_command(message, state: FSMContext):
 @dp.message(Form.key)
 async def key_save(message, state: FSMContext, bot: Bot):
     await save_setting(message, state, "api_key", "API token", bot)
+
+
+@dp.message(Form.tavily_key)
+async def tavily_key_save(message, state: FSMContext, bot: Bot):
+    await save_setting(message, state, "tavily_api_key", "Tavily API key", bot)
 
 
 @dp.message(Command("set_model"))
