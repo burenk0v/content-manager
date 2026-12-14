@@ -491,8 +491,12 @@ async def save_setting(message, state, key, label, bot):
         await message.delete()
     except Exception:
         logging.warning("Could not delete settings input message for %s", key)
-    text, markup = setting_page(key)
-    updated = await edit_menu(bot, state, text + "\n\n✅ " + label + " saved.", markup)
+    if key == "tavily_api_key":
+        text, markup = await settings_text("✅ " + label + " saved."), settings_kb()
+    else:
+        text, markup = setting_page(key)
+        text += "\n\n✅ " + label + " saved."
+    updated = await edit_menu(bot, state, text, markup)
     await state.clear()
     if not updated:
         await message.answer("✅ " + label + " saved.", reply_markup=settings_kb())
