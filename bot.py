@@ -35,7 +35,7 @@ from scheduling import next_run_at, WEEKDAYS, judge_approved_for_auto_publish
 from analytics import record_event, filtered_events, summarize, format_average_score, sanitize_error
 from news_ranking import parse_news_ranking_response
 from news_digest import filter_recent_unpublished_items
-from news_research import collect_news, validate_feed_url, fetch_article_excerpt, DEFAULT_FEEDS
+from news_research import search_news, fetch_article_excerpt
 from judge_response import parse_judge_response as parse_judge_json
 from generation_feedback import build_regeneration_prompt
 from llm_retry import retry_async
@@ -84,7 +84,6 @@ DB = TinyDB(DATA / "db.json", ensure_ascii=False)
 S, T, P, C, H, Q = (DB.table("settings"), DB.table("topics"), DB.table("posts"), DB.table("channels"), DB.table("published_topics"), Query())
 R = DB.table("schedules")
 A = DB.table("analytics_events")
-NS = DB.table("news_sources")
 NI = DB.table("news_items")
 
 def load_prompt_presets():
@@ -255,7 +254,7 @@ class Form(StatesGroup):
     linkedin_callback = State()
     linkedin_org_id = State()
     schedule_time = State()
-    news_source_url = State()
+    tavily_key = State()
     image_account_id = State()
     image_api_token = State()
 
