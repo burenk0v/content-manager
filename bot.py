@@ -1909,8 +1909,8 @@ def analytics_review_payload(period="30d"):
     ][-20:]
     feed_errors = {}
     for event in events:
-        if event.get("event_type") == "news_feed_failed":
-            domain = event.get("source_domain") or "Unknown"
+        if event.get("event_type") == "news_search_query_failed":
+            domain = event.get("query") or "Unknown query"
             feed_errors[domain] = feed_errors.get(domain, 0) + 1
     return {
         "period": analytics_period_label(period),
