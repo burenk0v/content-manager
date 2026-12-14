@@ -1240,7 +1240,6 @@ async def test_llm(callback):
 
 
 def news_prompt_keyboard():
-def news_prompt_keyboard():
     keyboard = InlineKeyboardBuilder()
     for prompt in load_prompt_presets():
         keyboard.button(
