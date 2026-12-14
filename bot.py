@@ -1448,35 +1448,30 @@ async def news_find_latest(callback):
     if not prompt:
         await callback.answer("❌ System Message not found.", show_alert=True)
         return
-    ensure_news_sources(prompt_id)
-    sources = NS.search(Q.prompt_id == prompt_id)
-    if not sources:
-        await callback.answer("Add at least one RSS source first.", show_alert=True)
+    if not get("tavily_api_key"):
+        await callback.answer("Configure the Tavily Search API key in Settings first.", show_alert=True)
         return
-    await callback.answer("🔎 Checking RSS feeds…")
-    await callback.message.edit_text("🔎 Collecting the latest news from RSS/Atom feeds…", parse_mode=None)
-    record_event(A, "news_collection_started", prompt_id=prompt_id, source_count=len(sources))
+    await callback.answer("🔎 Searching the web…")
+    await callback.message.edit_text("🔎 Searching for fresh developer news with Tavily…", parse_mode=None)
+    record_event(A, "news_search_started", prompt_id=prompt_id, provider="tavily")
     try:
-        items, errors = await collect_news(sources)
+        items, errors = await search_news(get("tavily_api_key"), prompt_id)
     except Exception as error:
-        logging.exception("News feed collection failed")
-        record_event(A, "news_collection_failed", prompt_id=prompt_id, error_type=type(error).__name__, error=str(error)[:220])
+        logging.exception("News search failed")
+        record_event(A, "news_search_failed", prompt_id=prompt_id, provider="tavily",
+                     error_type=type(error).__name__, error=str(error)[:220])
         await callback.message.edit_text(
-            "❌ News collection failed: " + str(error)[:700],
+            "❌ News search failed: " + str(error)[:700],
             reply_markup=news_prompt_keyboard_actions(prompt_id), parse_mode=None,
         )
         return
-    record_event(
-        A, "news_collection_finished", prompt_id=prompt_id,
-        source_count=len(sources), successful_sources=max(0, len(sources) - len(errors)),
-        failed_sources=len(errors), items_found=len(items),
-    )
-    for feed_error in errors:
-        record_event(
-            A, "news_feed_failed", prompt_id=prompt_id,
-            source=feed_error.get("source", "RSS")[:120],
-            error=feed_error.get("error", "")[:220],
-        )
+    expected_queries = 2 if prompt_id == "snakeandgopher" else 1
+    record_event(A, "news_search_finished", prompt_id=prompt_id, provider="tavily",
+                 successful_queries=max(0, expected_queries - len(errors)),
+                 failed_queries=len(errors), items_found=len(items))
+    for error in errors:
+        record_event(A, "news_search_query_failed", prompt_id=prompt_id,
+                     query=error.get("source", "")[:120], error=error.get("error", "")[:220])
     now = datetime.now(timezone.utc).isoformat()
     visible = []
     for item in items:
@@ -1516,19 +1511,16 @@ async def news_find_latest(callback):
     visible = recent[:8]
     if not visible:
         from news_ranking import build_empty_news_reason
-
         message = build_empty_news_reason(
-            collected_count=len(items),
-            unused_count=unused_count,
-            recent_count=recent_count,
-            candidate_count=candidate_count,
-            ranked_count=len(recent),
-            ai_ranked=ai_ranked,
-            ranking_error=ranking_error,
+            collected_count=len(items), unused_count=unused_count, recent_count=recent_count,
+            candidate_count=candidate_count, ranked_count=len(recent),
+            ai_ranked=ai_ranked, ranking_error=ranking_error,
         )
-        detail = "\n".join(f"• {error['source']}: {error['error']}" for error in errors[:4])
-        if detail:
-            message += "\n\n⚠️ Feed errors:\n" + detail
+        if not items and not errors:
+            message = "📭 Tavily returned no Python/Go stories in the last 7 days."
+        if errors:
+            details = "\\n".join("• " + e["source"] + ": " + e["error"] for e in errors[:4])
+            message += "\\n\\n⚠️ Search errors:\\n" + details
         await callback.message.edit_text(
             message, reply_markup=news_prompt_keyboard_actions(prompt_id), parse_mode=None,
         )
@@ -1543,13 +1535,13 @@ async def news_find_latest(callback):
     lines = [f"📰 Latest News · {prompt['title']}", "", f"Found {len(visible)} new stories:"]
     for index, item in enumerate(visible, 1):
         lines.append(f"{index}. {item.get('title', 'Untitled')} · {news_item_date_label(item.get('published_at'))}")
-    lines.extend(["", "🤖 AI relevance ranking applied." if ai_ranked else "🕒 Showing newest items first."])
+    lines.extend(["", "🤖 AI relevance ranking applied." if ai_ranked else "🕒 Showing newest search results first."])
     if ranking_error:
         lines.extend(["", "⚠️ AI ranking issue: " + ranking_error[:220]])
     if errors:
-        lines.extend(["", "⚠️ Feed errors:"])
-        lines.extend("• " + error["source"] + ": " + error["error"][:180] for error in errors[:3])
-    await callback.message.edit_text("\n".join(lines), reply_markup=keyboard.as_markup(), parse_mode=None)
+        lines.extend(["", "⚠️ Search errors:"])
+        lines.extend("• " + e["source"] + ": " + e["error"][:180] for e in errors[:3])
+    await callback.message.edit_text("\\n".join(lines), reply_markup=keyboard.as_markup(), parse_mode=None)
 
 
 @dp.callback_query(F.data.startswith("news:item:"))
