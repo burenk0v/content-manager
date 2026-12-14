@@ -1261,7 +1261,6 @@ def news_prompt_keyboard_actions(prompt_id):
 
 
 def news_schedules_keyboard(prompt_id):
-def news_schedules_keyboard(prompt_id):
     keyboard = InlineKeyboardBuilder()
     keyboard.button(text="➕ New News Schedule", callback_data=f"news-schedules:new:{prompt_id}")
     keyboard.button(text="🗞️ New Weekly Signal", callback_data=f"news-schedules:digest:new:{prompt_id}")
