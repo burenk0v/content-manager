@@ -1278,7 +1278,7 @@ async def list_news_schedules(callback, state: FSMContext):
         await callback.answer("News profile not found.", show_alert=True)
         return
     items = [item for item in R.all() if item.get("kind") in {"news", "news_digest"} and item.get("news_profile_id") == prompt_id]
-    text = f"🗓️ News Schedules · {prompt['title']}\n\nAutomatic RSS collection, article generation and publication."
+    text = f"🗓️ News Schedules · {prompt['title']}\n\nAutomatic web search, article generation and publication."
     if not items:
         text += "\n\nNo news schedules configured yet."
     await callback.message.edit_text(text, reply_markup=news_schedules_keyboard(prompt_id), parse_mode=None)
@@ -1293,9 +1293,8 @@ async def new_weekly_signal_schedule(callback, state: FSMContext):
     if not prompt:
         await callback.answer("News profile not found.", show_alert=True)
         return
-    ensure_news_sources(prompt_id)
-    if not NS.search((Q.prompt_id == prompt_id) & (Q.enabled == True)):
-        await callback.answer("Enable at least one RSS source first.", show_alert=True)
+    if not get("tavily_api_key"):
+        await callback.answer("Configure the Tavily Search API key in Settings first.", show_alert=True)
         return
     if not C:
         await callback.answer("Add a publishing channel in Settings first.", show_alert=True)
@@ -1616,13 +1615,13 @@ async def news_generate_article(callback):
                 "url": item.get("url", ""),
             }
             record_event(
-                A, "news_article_rss_fallback", prompt_id=prompt["id"],
+                A, "news_article_excerpt_fallback", prompt_id=prompt["id"],
                 source_domain=urlparse(item.get("url", "")).netloc,
                 article_characters=article["character_count"],
                 fetch_error_type=type(error).__name__,
             )
             logging.info(
-                "Using full article content supplied by RSS for %s",
+                "Using full article content supplied by search for %s",
                 item.get("url", ""),
             )
         else:
@@ -1665,8 +1664,8 @@ async def news_generate_article(callback):
         "EXTRACTION METHOD: " + article.get("extraction_method", "unknown") + "\n"
         "ARTICLE BODY (extracted from the main article content):\n"
         + article["text"] + "\n\n"
-        "RSS SUMMARY (secondary metadata; not a substitute for the article):\n"
-        + (item.get("summary") or "(no RSS summary supplied)") + "\n\n"
+        "SEARCH RESULT EXCERPT (secondary metadata; not a substitute for the article):\n"
+        + (item.get("summary") or "(no search excerpt supplied)") + "\n\n"
         "FACTUAL RULES: Treat the extracted article body as the primary source. "
         "Use its concrete details: names, dates, versions, decisions, mechanisms, figures, "
         "and stated consequences. Do not replace available details with generic disclaimers. "
@@ -3947,7 +3946,7 @@ async def generate_scheduled_news_post(status_message, schedule):
             except Exception:
                 body=str(item.get("full_content") or "").strip()
                 if len(body)<1200: raise
-                article={"title":item.get("title",""),"text":body[:24000],"extraction_method":"RSS full content fallback",
+                article={"title":item.get("title",""),"text":body[:24000],"extraction_method":"Search result excerpt fallback",
                          "character_count":min(len(body),24000),"url":item.get("url","")}
             if len(article.get("text",""))<350: raise ValueError("The extracted article body is too short.")
         except Exception as error:
