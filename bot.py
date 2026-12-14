@@ -1832,7 +1832,7 @@ def analytics_news_text(period="30d"):
     domains = {}
     for event in events:
         if event.get("event_type") == "news_search_query_failed":
-            domain = event.get("source_domain") or "Unknown source"
+            domain = event.get("query") or "Unknown query"
             domains[domain] = domains.get(domain, 0) + 1
     lines = [
         f"📰 News Analytics · {analytics_period_label(period)}", "",
@@ -1843,7 +1843,7 @@ def analytics_news_text(period="30d"):
     lines.extend(["", "🔎 Search errors by query:"])
     lines.extend(
         f"• {name}: {count}" for name, count in sorted(domains.items(), key=lambda x: -x[1])[:8]
-    ) if domains else lines.append("• No feed errors recorded.")
+    ) if domains else lines.append("• No search errors recorded.")
     lines.extend(["", "ℹ️ Collection starts after analytics instrumentation was introduced; no historical backfill."])
     return "\n".join(lines)
 
@@ -3916,6 +3916,7 @@ async def generate_scheduled_news_post(status_message, schedule):
     prompt = next((entry for entry in load_prompt_presets() if entry["id"] == profile_id), None)
     if not prompt:
         raise ValueError("The selected News Research profile no longer exists.")
+    record_event(A, "news_search_started", prompt_id=profile_id, provider="tavily", scheduled=True)
     items, errors = await search_news(get("tavily_api_key"), profile_id)
     record_event(A, "news_search_finished", prompt_id=profile_id, provider="tavily",
                  successful_queries=max(0, (2 if profile_id == "snakeandgopher" else 1) - len(errors)),
