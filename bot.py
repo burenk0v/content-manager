@@ -1527,7 +1527,7 @@ async def news_find_latest(callback):
     if ranking_error:
         record_event(A, "news_ranking_failed", prompt_id=prompt_id, error=ranking_error[:240])
     elif ai_ranked:
-        record_event(A, "news_ranking_finished", prompt_id=prompt_id, candidate_count=candidate_count)
+        record_event(A, "news_ranking_finished", prompt_id=prompt_id, candidate_count=candidate_count, selected_count=len(recent))
     visible = recent[:8]
     if not visible:
         from news_ranking import build_empty_news_reason
