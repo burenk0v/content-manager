@@ -558,7 +558,7 @@ def is_article_candidate(item):
 
 async def validate_news_candidates(items):
     """Keep only candidates whose public URL contains an extractable article body."""
-    semaphore = asyncio.Semaphore(5)
+    semaphore = asyncio.Semaphore(8)
 
     async def validate(item):
         allowed, reason = is_article_candidate(item)
@@ -566,7 +566,7 @@ async def validate_news_candidates(items):
             return None, reason
         async with semaphore:
             try:
-                article = await fetch_article_excerpt(item["url"])
+                article = await asyncio.wait_for(fetch_article_excerpt(item["url"]), timeout=15)
             except Exception as error:
                 return None, f"article body unavailable ({type(error).__name__}: {str(error)[:100]})"
         validated = dict(item)

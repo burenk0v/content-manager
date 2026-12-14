@@ -1494,6 +1494,8 @@ async def news_find_latest(callback):
                  successful_queries=max(0, expected_queries - sum(1 for error in errors if error.get("source", "").endswith("search"))),
                  failed_queries=sum(1 for error in errors if error.get("source", "").endswith("search")), items_found=len(items))
     for error in errors:
+        if not error.get("source", "").endswith("search"):
+            continue
         record_event(A, "news_search_query_failed", prompt_id=prompt_id,
                      query=error.get("source", "")[:120], error=error.get("error", "")[:220])
     now = datetime.now(timezone.utc).isoformat()
@@ -3938,6 +3940,8 @@ async def generate_scheduled_news_post(status_message, schedule):
                  successful_queries=max(0, (2 if profile_id == "snakeandgopher" else 1) - sum(1 for err in errors if err.get("source", "").endswith("search"))),
                  failed_queries=sum(1 for err in errors if err.get("source", "").endswith("search")), items_found=len(items), scheduled=True)
     for err in errors:
+        if not err.get("source", "").endswith("search"):
+            continue
         record_event(A, "news_search_query_failed", prompt_id=profile_id,
                      query=err.get("source", "")[:120], error=err.get("error", "")[:220], scheduled=True)
     available=[]
@@ -4026,6 +4030,8 @@ async def generate_scheduled_news_digest_post(status_message, schedule):
                  successful_queries=max(0, (2 if profile_id == "snakeandgopher" else 1) - sum(1 for err in errors if err.get("source", "").endswith("search"))),
                  failed_queries=sum(1 for err in errors if err.get("source", "").endswith("search")), items_found=len(items), scheduled=True, digest=True)
     for err in errors:
+        if not err.get("source", "").endswith("search"):
+            continue
         record_event(A, "news_search_query_failed", prompt_id=profile_id,
                      query=err.get("source", "")[:120], error=err.get("error", "")[:220],
                      scheduled=True, digest=True)

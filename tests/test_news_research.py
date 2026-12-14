@@ -146,6 +146,24 @@ class AsyncNewsDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(errors[0]["source"], "Go search")
         self.assertIn("429", errors[0]["error"])
 
+
+    async def test_rejects_candidates_without_readable_article_bodies(self):
+        result = [{
+            "title": "Python security update",
+            "url": "https://example.com/security/python-update",
+            "content": "A search snippet that is not a full article.",
+            "published_date": "2026-12-13",
+        }]
+        with patch("news_research._tavily_search", new_callable=AsyncMock) as search:
+            search.side_effect = [result, []]
+            with patch("news_research.fetch_article_excerpt", new_callable=AsyncMock) as fetch:
+                fetch.side_effect = ValueError("No readable article body was found")
+                items, errors = await search_news("tvly-test-key", "snakeandgopher")
+
+        self.assertEqual(items, [])
+        self.assertEqual(errors[0]["source"], "Article validation")
+        self.assertIn("No readable article pages remained", errors[0]["error"])
+
     async def test_api_key_is_required(self):
         with self.assertRaisesRegex(ValueError, "Tavily Search API key"):
             await search_news("", "snakeandgopher")
