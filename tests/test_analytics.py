@@ -36,6 +36,17 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual(result["top_rejection_reasons"][0], ("factual accuracy", 1))
         self.assertEqual(result["channels"]["QA"]["telegram"], 1)
 
+    def test_summarize_tavily_search_runs_and_query_failures(self):
+        events = [
+            {"event_type": "news_search_started"},
+            {"event_type": "news_search_finished", "items_found": 7},
+            {"event_type": "news_search_query_failed", "query": "Go search"},
+        ]
+        result = summarize(events)
+        self.assertEqual(result["news_collections"], 1)
+        self.assertEqual(result["news_items_found"], 7)
+        self.assertEqual(result["news_search_failures"], 1)
+
     def test_format_average_score_uses_ten_point_display_scale(self):
         from analytics import format_average_score
 
