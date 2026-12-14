@@ -42,7 +42,7 @@ def clean_html(value, limit=2400):
         text = " ".join(parser.parts)
     except Exception:
         text = re.sub(r"<[^>]+>", " ", value or "")
-    return re.sub(r"\\s+", " ", html.unescape(text)).strip()[:limit]
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()[:limit]
 
 
 def canonical_article_url(url):
