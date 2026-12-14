@@ -72,7 +72,7 @@ def build_empty_news_reason(
     message = "📭 No selectable news stories found."
 
     if collected_count == 0:
-        reason = "No enabled feed returned any stories."
+        reason = "Tavily returned no usable stories for the configured news searches."
     elif unused_count == 0:
         reason = (
             f"All {collected_count} collected stories were already selected "
