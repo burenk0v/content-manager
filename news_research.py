@@ -196,7 +196,11 @@ async def search_news(api_key, profile_id):
             })
     unique = {}
     for item in sorted(items, key=lambda row: row.get("published_at") or "", reverse=True):
-        unique.setdefault(item["item_key"], item)
+        existing = unique.get(item["item_key"])
+        if existing is None:
+            unique[item["item_key"]] = item
+        elif len(item.get("summary", "")) > len(existing.get("summary", "")):
+            existing["summary"] = item["summary"]
     deduplicated = []
     for item in unique.values():
         normalized = re.sub(r"[^a-z0-9]+", " ", item["title"].lower()).strip()
