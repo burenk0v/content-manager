@@ -70,7 +70,7 @@ class NewsRankingTests(unittest.TestCase):
             candidate_count=0, ranked_count=0, ai_ranked=False,
             ranking_error="TimeoutError",
         )
-        self.assertIn("No enabled feed returned any stories", message)
+        self.assertIn("Tavily returned no usable stories for the configured news searches", message)
         self.assertIn("Relevance ranking unavailable: TimeoutError", message)
 
     def test_rejects_non_json_and_trailing_content(self):
