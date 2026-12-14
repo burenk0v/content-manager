@@ -1229,114 +1229,7 @@ async def test_llm(callback):
 
 
 
-def ensure_news_sources(prompt_id):
-    # Migrate the legacy Blogger feed URL to the current Python Blog RSS endpoint.
-    if prompt_id in {"pyqa", "snakeandgopher"}:
-        legacy_python_blog_urls = (
-            "https://blog.python.org/feeds/posts/default?alt=rss",
-            "https://blog.python.org/feeds/posts/default",
-        )
-        current_python_blog_url = "https://blog.python.org/rss.xml"
-        for legacy_url in legacy_python_blog_urls:
-            legacy_source = NS.get(
-                (Q.prompt_id == prompt_id) & (Q.url == legacy_url)
-            )
-            if legacy_source:
-                current_source = NS.get(
-                    (Q.prompt_id == prompt_id) & (Q.url == current_python_blog_url)
-                )
-                if current_source:
-                    NS.remove(doc_ids=[legacy_source.doc_id])
-                else:
-                    NS.update(
-                        {"name": "Python Blog", "url": current_python_blog_url},
-                        doc_ids=[legacy_source.doc_id],
-                    )
-
-    # Replace the unavailable hnrss.org endpoints with the public Algolia
-    # Hacker News Search API. Migrate only sources that still use the old URLs,
-    # preserving user deletions and any custom source configuration.
-    if prompt_id == "snakeandgopher":
-        hacker_news_feed_migrations = (
-            (
-                "https://hnrss.org/newest?q=python",
-                "Hacker News · Python",
-                "https://hn.algolia.com/api/v1/search_by_date?query=python&tags=story&hitsPerPage=100",
-            ),
-            (
-                "https://hnrss.org/newest?q=golang",
-                "Hacker News · Go",
-                "https://hn.algolia.com/api/v1/search_by_date?query=golang&tags=story&hitsPerPage=100",
-            ),
-        )
-        for old_url, source_name, new_url in hacker_news_feed_migrations:
-            old_source = NS.get(
-                (Q.prompt_id == prompt_id) & (Q.url == old_url)
-            )
-            if old_source:
-                new_source = NS.get(
-                    (Q.prompt_id == prompt_id) & (Q.url == new_url)
-                )
-                if new_source:
-                    NS.remove(doc_ids=[old_source.doc_id])
-                else:
-                    NS.update(
-                        {"name": source_name, "url": new_url},
-                        doc_ids=[old_source.doc_id],
-                    )
-
-    # Replace the retired Test & Code podcast feed in existing installations.
-    # It is an archived show (final episode in August 2025), not a current QA news feed.
-    if prompt_id == "pyqa":
-        archived = NS.get(
-            (Q.prompt_id == prompt_id)
-            & (Q.url == "https://pythontest.com/testandcode_feed.xml")
-        )
-        if archived:
-            NS.update(
-                {
-                    "name": "InfoQ Software Testing",
-                    "url": "https://feed.infoq.com/software_testing/news/",
-                    "enabled": True,
-                },
-                doc_ids=[archived.doc_id],
-            )
-    marker = "news_sources_seeded:" + prompt_id
-    if get(marker) != "1":
-        for source in DEFAULT_FEEDS.get(prompt_id, []):
-            if not NS.get((Q.prompt_id == prompt_id) & (Q.url == source["url"])):
-                NS.insert({
-                    "prompt_id": prompt_id, "name": source["name"],
-                    "url": source["url"], "enabled": True,
-                })
-        setv(marker, "1")
-
-    # Add the expanded source set once to existing installations without
-    # re-adding feeds that the user deliberately removed afterwards.
-    migration_marker = "news_sources_expanded_v1:" + prompt_id
-    if get(migration_marker) != "1":
-        for source in DEFAULT_FEEDS.get(prompt_id, []):
-            if not NS.get((Q.prompt_id == prompt_id) & (Q.url == source["url"])):
-                NS.insert({
-                    "prompt_id": prompt_id, "name": source["name"],
-                    "url": source["url"], "enabled": True,
-                })
-        setv(migration_marker, "1")
-
-    # Add the curated discovery feeds once to existing installations. Missing
-    # feeds are added, while feeds intentionally removed by the user stay removed
-    # after this one-time migration has completed.
-    migration_marker = "news_sources_expanded_v2:" + prompt_id
-    if get(migration_marker) != "1":
-        for source in DEFAULT_FEEDS.get(prompt_id, []):
-            if not NS.get((Q.prompt_id == prompt_id) & (Q.url == source["url"])):
-                NS.insert({
-                    "prompt_id": prompt_id, "name": source["name"],
-                    "url": source["url"], "enabled": True,
-                })
-        setv(migration_marker, "1")
-
-
+def news_prompt_keyboard():
 def news_prompt_keyboard():
     keyboard = InlineKeyboardBuilder()
     for prompt in load_prompt_presets():
@@ -1352,28 +1245,13 @@ def news_prompt_keyboard():
 def news_prompt_keyboard_actions(prompt_id):
     keyboard = InlineKeyboardBuilder()
     keyboard.button(text="🔎 Find Latest News", callback_data=f"nr:f:{prompt_id}")
-    keyboard.button(text="📡 Manage RSS Sources", callback_data=f"nr:s:{prompt_id}")
     keyboard.button(text="🗓️ News Schedules", callback_data=f"news-schedules:list:{prompt_id}")
     keyboard.button(text="⬅️ Back to Prompts", callback_data="news:menu")
     keyboard.adjust(1)
     return keyboard.as_markup()
 
 
-def news_sources_keyboard(prompt_id):
-    ensure_news_sources(prompt_id)
-    sources = NS.search(Q.prompt_id == prompt_id)
-    keyboard = InlineKeyboardBuilder()
-    for source in sources:
-        keyboard.button(
-            text="🗑️ " + (source.get("name") or "RSS source")[:48],
-            callback_data=f"nr:d:{source.doc_id}",
-        )
-    keyboard.button(text="➕ Add RSS Source", callback_data=f"nr:a:{prompt_id}")
-    keyboard.button(text="⬅️ Back", callback_data=f"nr:p:{prompt_id}")
-    keyboard.adjust(1)
-    return keyboard.as_markup()
-
-
+def news_schedules_keyboard(prompt_id):
 def news_schedules_keyboard(prompt_id):
     keyboard = InlineKeyboardBuilder()
     keyboard.button(text="➕ New News Schedule", callback_data=f"news-schedules:new:{prompt_id}")
@@ -1501,116 +1379,14 @@ async def news_prompt_menu(callback):
     if not prompt:
         await callback.answer("❌ System Message not found.", show_alert=True)
         return
-    ensure_news_sources(prompt_id)
-    count = len(NS.search(Q.prompt_id == prompt_id))
+    configured = bool(get("tavily_api_key"))
+    status = "🔎 Tavily Search API: configured" if configured else "⚠️ Tavily Search API key is not configured"
     await callback.message.edit_text(
-        f"📰 News Research · {prompt['title']}\n\n"
-        f"📡 RSS sources: {count}\n"
-        "Find current news from this channel's feeds, then select a story to prepare an article.",
+        f"📰 News Research · {prompt['title']}\n\n{status}\n"
+        "Search current web results, then select a story to prepare an article.",
         reply_markup=news_prompt_keyboard_actions(prompt_id), parse_mode=None,
     )
     await callback.answer()
-
-
-@dp.callback_query(F.data.startswith("nr:s:"))
-async def news_manage_sources(callback):
-    prompt_id = callback.data.split(":", 2)[2]
-    prompt = next((item for item in load_prompt_presets() if item["id"] == prompt_id), None)
-    if not prompt:
-        await callback.answer("❌ System Message not found.", show_alert=True)
-        return
-    ensure_news_sources(prompt_id)
-    sources = NS.search(Q.prompt_id == prompt_id)
-    lines = [f"📡 RSS Sources · {prompt['title']}", ""]
-    if sources:
-        lines.extend(f"• {source.get('name') or source.get('url')}\n  {source.get('url')}" for source in sources)
-        lines.extend(["", "Tap a source below to remove it."])
-    else:
-        lines.append("No RSS sources configured.")
-    await callback.message.edit_text(
-        "\n".join(lines), reply_markup=news_sources_keyboard(prompt_id), parse_mode=None,
-    )
-    await callback.answer()
-
-
-@dp.callback_query(F.data.startswith("nr:a:"))
-async def news_add_source(callback, state: FSMContext):
-    prompt_id = callback.data.split(":", 2)[2]
-    if not any(item["id"] == prompt_id for item in load_prompt_presets()):
-        await callback.answer("❌ System Message not found.", show_alert=True)
-        return
-    await state.set_state(Form.news_source_url)
-    await state.update_data(
-        news_prompt_id=prompt_id,
-        menu_message_id=callback.message.message_id,
-        menu_chat_id=callback.message.chat.id,
-    )
-    keyboard = InlineKeyboardBuilder()
-    keyboard.button(text="❌ Cancel", callback_data=f"nr:s:{prompt_id}")
-    await callback.message.edit_text(
-        "➕ Send a public HTTPS RSS or Atom feed URL. The bot will validate the feed before saving it.",
-        reply_markup=keyboard.as_markup(), parse_mode=None,
-    )
-    await callback.answer()
-
-
-@dp.message(Form.news_source_url)
-async def news_source_url_received(message, state: FSMContext, bot: Bot):
-    raw_url = (message.text or "").strip()
-    try:
-        await message.delete()
-    except Exception:
-        logging.warning("Could not delete RSS source URL input")
-    data = await state.get_data()
-    prompt_id = data.get("news_prompt_id")
-    if not prompt_id or not any(item["id"] == prompt_id for item in load_prompt_presets()):
-        await state.clear()
-        await message.answer("⚠️ News source setup expired. Open News Research and try again.")
-        return
-    try:
-        url = await validate_feed_url(raw_url)
-        if NS.get((Q.prompt_id == prompt_id) & (Q.url == url)):
-            raise ValueError("This RSS source is already configured.")
-        from news_research import fetch_feed
-        import aiohttp
-        async with aiohttp.ClientSession(headers={"User-Agent": "ContentManager-NewsResearch/1.0"}) as session:
-            await fetch_feed(session, {"url": url, "name": urlparse(url).netloc})
-        name = urlparse(url).netloc
-        NS.insert({"prompt_id": prompt_id, "name": name, "url": url, "enabled": True})
-    except Exception as error:
-        await message.answer("❌ Could not add this feed: " + str(error)[:500])
-        return
-    await state.clear()
-    sources = NS.search(Q.prompt_id == prompt_id)
-    lines = ["✅ RSS source added.", "", *[f"• {item.get('name')}\n  {item.get('url')}" for item in sources]]
-    await bot.edit_message_text(
-        "\n".join(lines), chat_id=data["menu_chat_id"], message_id=data["menu_message_id"],
-        reply_markup=news_sources_keyboard(prompt_id), parse_mode=None,
-    )
-
-
-@dp.callback_query(F.data.startswith("nr:d:"))
-async def news_delete_source(callback):
-    try:
-        source_id = int(callback.data.rsplit(":", 1)[1])
-    except ValueError:
-        await callback.answer("⚠️ Invalid RSS source.", show_alert=True)
-        return
-    source = NS.get(doc_id=source_id)
-    if not source:
-        await callback.answer("⚠️ RSS source not found.", show_alert=True)
-        return
-    prompt_id = source.get("prompt_id")
-    NS.remove(doc_ids=[source_id])
-    sources = NS.search(Q.prompt_id == prompt_id)
-    lines = ["📡 RSS Sources", ""]
-    lines.extend(f"• {item.get('name')}\n  {item.get('url')}" for item in sources)
-    if not sources:
-        lines.append("No RSS sources configured.")
-    await callback.message.edit_text(
-        "\n".join(lines), reply_markup=news_sources_keyboard(prompt_id), parse_mode=None,
-    )
-    await callback.answer("🗑️ RSS source removed.")
 
 
 async def rank_news_candidates(prompt, items):
