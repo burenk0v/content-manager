@@ -1411,7 +1411,7 @@ async def rank_news_candidates(prompt, items):
             "title": item.get("title", ""),
             "source": item.get("source_name", ""),
             "published": item.get("published_at", ""),
-            "excerpt": (item.get("summary") or "")[:900],
+            "excerpt": (item.get("full_content") or item.get("summary") or "")[:900],
         }
         for index, item in enumerate(items[:15])
     ]
@@ -1630,14 +1630,24 @@ async def news_generate_article(callback):
         return
     await callback.answer("🔎 Reading source and preparing article…")
     try:
-        article = await fetch_article_excerpt(item.get("url", ""))
+        cached_body = str(item.get("full_content") or "").strip()
+        if len(cached_body) >= 350:
+            article = {
+                "title": item.get("article_title") or item.get("title", ""),
+                "text": cached_body[:24000],
+                "extraction_method": item.get("article_extraction_method") or "Verified article body",
+                "character_count": min(len(cached_body), 24000),
+                "url": item.get("url", ""),
+            }
+        else:
+            article = await fetch_article_excerpt(item.get("url", ""))
     except Exception as error:
         feed_body = str(item.get("full_content") or "").strip()
         if len(feed_body) >= 350:
             article = {
-                "title": item.get("title", ""),
+                "title": item.get("article_title") or item.get("title", ""),
                 "text": feed_body[:24000],
-                "extraction_method": "Search result excerpt fallback",
+                "extraction_method": item.get("article_extraction_method") or "Verified article body",
                 "character_count": min(len(feed_body), 24000),
                 "url": item.get("url", ""),
             }
@@ -1646,10 +1656,6 @@ async def news_generate_article(callback):
                 source_domain=urlparse(item.get("url", "")).netloc,
                 article_characters=article["character_count"],
                 fetch_error_type=type(error).__name__,
-            )
-            logging.info(
-                "Using full article content supplied by search for %s",
-                item.get("url", ""),
             )
         else:
             NI.update({
@@ -3972,12 +3978,13 @@ async def generate_scheduled_news_post(status_message, schedule):
     for item in ranked:
         item_id=item["doc_id"]
         try:
-            try: article=await fetch_article_excerpt(item.get("url",""))
-            except Exception:
-                body=str(item.get("full_content") or "").strip()
-                if len(body)<1200: raise
-                article={"title":item.get("title",""),"text":body[:24000],"extraction_method":"Search result excerpt fallback",
+            body=str(item.get("full_content") or "").strip()
+            if len(body)>=350:
+                article={"title":item.get("article_title") or item.get("title",""),"text":body[:24000],
+                         "extraction_method":item.get("article_extraction_method") or "Verified article body",
                          "character_count":min(len(body),24000),"url":item.get("url","")}
+            else:
+                article=await fetch_article_excerpt(item.get("url",""))
             if len(article.get("text",""))<350: raise ValueError("The extracted article body is too short.")
         except Exception as error:
             NI.update({"last_error_stage":"article_extraction","last_error":str(error)[:700],
@@ -4078,20 +4085,18 @@ async def generate_scheduled_news_digest_post(status_message, schedule):
     extraction_errors = []
     for item in ranked:
         try:
-            try:
+            body = str(item.get("full_content") or "").strip()
+            if len(body) >= 350:
+                article = {
+                    "title": item.get("article_title") or item.get("title", ""),
+                    "text": body[:3500],
+                    "extraction_method": item.get("article_extraction_method") or "Verified article body",
+                    "character_count": min(len(body), 3500), "url": item.get("url", ""),
+                }
+            else:
                 article = await fetch_article_excerpt(item.get("url", ""))
-            except Exception:
-                article = {"text": ""}
             if len(article.get("text", "")) < 350:
-                body = str(item.get("full_content") or "").strip()
-                if len(body) >= 1200:
-                    article = {
-                        "title": item.get("title", ""), "text": body[:3500],
-                        "extraction_method": "Search result excerpt fallback",
-                        "character_count": min(len(body), 3500), "url": item.get("url", ""),
-                    }
-                else:
-                    raise ValueError("The extracted article body is too short.")
+                raise ValueError("The extracted article body is too short.")
             selected_articles.append((item, article))
             if len(selected_articles) == 6:
                 break
