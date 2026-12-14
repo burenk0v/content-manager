@@ -5,6 +5,7 @@ from news_research import (
     canonical_article_url,
     clean_html,
     extract_article_content,
+    is_article_candidate,
     search_news,
 )
 
@@ -42,6 +43,39 @@ class NewsDiscoveryTests(unittest.TestCase):
             extract_article_content("<html><body><nav>Navigation only</nav></body></html>")
 
 
+
+
+class ArticleCandidateValidationTests(unittest.TestCase):
+    def test_rejects_homepage(self):
+        accepted, reason = is_article_candidate({
+            "title": "Welcome to Python.org", "url": "https://python.org/",
+        })
+        self.assertFalse(accepted)
+        self.assertIn("homepage", reason)
+
+    def test_rejects_blog_landing_page(self):
+        accepted, reason = is_article_candidate({
+            "title": "Blog | Python Insider", "url": "https://blog.python.org/",
+        })
+        self.assertFalse(accepted)
+        self.assertIn("index", reason)
+
+    def test_rejects_year_archive(self):
+        accepted, reason = is_article_candidate({
+            "title": "2026 Posts", "url": "https://blog.example.com/2026/",
+        })
+        self.assertFalse(accepted)
+        self.assertIn("archive", reason)
+
+    def test_keeps_specific_article_url_and_title(self):
+        accepted, reason = is_article_candidate({
+            "title": "Python 3.14 improves annotation support",
+            "url": "https://blog.python.org/2026/12/python-314-annotations.html",
+        })
+        self.assertTrue(accepted)
+        self.assertEqual(reason, "")
+
+
 class AsyncNewsDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_snake_and_gopher_runs_separate_python_and_go_searches(self):
         python_results = [{
@@ -58,7 +92,12 @@ class AsyncNewsDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         }]
         with patch("news_research._tavily_search", new_callable=AsyncMock) as search:
             search.side_effect = [python_results, go_results]
-            items, errors = await search_news("tvly-test-key", "snakeandgopher")
+            with patch("news_research.fetch_article_excerpt", new_callable=AsyncMock) as fetch:
+                fetch.side_effect = [
+                    {"title": "Python release announcement", "text": "x" * 500, "url": python_results[0]["url"], "extraction_method": "semantic HTML", "character_count": 500},
+                    {"title": "Go toolchain update", "text": "y" * 500, "url": go_results[0]["url"], "extraction_method": "semantic HTML", "character_count": 500},
+                ]
+                items, errors = await search_news("tvly-test-key", "snakeandgopher")
 
         self.assertEqual(search.await_count, 2)
         self.assertEqual(errors, [])
@@ -81,7 +120,9 @@ class AsyncNewsDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         }
         with patch("news_research._tavily_search", new_callable=AsyncMock) as search:
             search.side_effect = [[same_url_a], [same_url_b]]
-            items, errors = await search_news("tvly-test-key", "snakeandgopher")
+            with patch("news_research.fetch_article_excerpt", new_callable=AsyncMock) as fetch:
+                fetch.return_value = {"title": "Python performance update", "text": "article " * 100, "url": "https://example.com/story", "extraction_method": "semantic HTML", "character_count": 800}
+                items, errors = await search_news("tvly-test-key", "snakeandgopher")
 
         self.assertEqual(errors, [])
         self.assertEqual(len(items), 1)
@@ -96,7 +137,9 @@ class AsyncNewsDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         }]
         with patch("news_research._tavily_search", new_callable=AsyncMock) as search:
             search.side_effect = [result, ValueError("HTTP 429: rate limit")]
-            items, errors = await search_news("tvly-test-key", "snakeandgopher")
+            with patch("news_research.fetch_article_excerpt", new_callable=AsyncMock) as fetch:
+                fetch.return_value = {"title": "Python release announcement", "text": "article " * 100, "url": result[0]["url"], "extraction_method": "semantic HTML", "character_count": 800}
+                items, errors = await search_news("tvly-test-key", "snakeandgopher")
 
         self.assertEqual(len(items), 1)
         self.assertEqual(len(errors), 1)

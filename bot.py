@@ -1491,8 +1491,8 @@ async def news_find_latest(callback):
         return
     expected_queries = 2 if prompt_id == "snakeandgopher" else 1
     record_event(A, "news_search_finished", prompt_id=prompt_id, provider="tavily",
-                 successful_queries=max(0, expected_queries - len(errors)),
-                 failed_queries=len(errors), items_found=len(items))
+                 successful_queries=max(0, expected_queries - sum(1 for error in errors if error.get("source", "").endswith("search"))),
+                 failed_queries=sum(1 for error in errors if error.get("source", "").endswith("search")), items_found=len(items))
     for error in errors:
         record_event(A, "news_search_query_failed", prompt_id=prompt_id,
                      query=error.get("source", "")[:120], error=error.get("error", "")[:220])
@@ -3935,8 +3935,8 @@ async def generate_scheduled_news_post(status_message, schedule):
     record_event(A, "news_search_started", prompt_id=profile_id, provider="tavily", scheduled=True)
     items, errors = await search_news(get("tavily_api_key"), profile_id)
     record_event(A, "news_search_finished", prompt_id=profile_id, provider="tavily",
-                 successful_queries=max(0, (2 if profile_id == "snakeandgopher" else 1) - len(errors)),
-                 failed_queries=len(errors), items_found=len(items), scheduled=True)
+                 successful_queries=max(0, (2 if profile_id == "snakeandgopher" else 1) - sum(1 for err in errors if err.get("source", "").endswith("search"))),
+                 failed_queries=sum(1 for err in errors if err.get("source", "").endswith("search")), items_found=len(items), scheduled=True)
     for err in errors:
         record_event(A, "news_search_query_failed", prompt_id=profile_id,
                      query=err.get("source", "")[:120], error=err.get("error", "")[:220], scheduled=True)
@@ -4023,8 +4023,8 @@ async def generate_scheduled_news_digest_post(status_message, schedule):
         raise ValueError("The selected Weekly Signal news profile no longer exists.")
     items, errors = await search_news(get("tavily_api_key"), profile_id)
     record_event(A, "news_search_finished", prompt_id=profile_id, provider="tavily",
-                 successful_queries=max(0, (2 if profile_id == "snakeandgopher" else 1) - len(errors)),
-                 failed_queries=len(errors), items_found=len(items), scheduled=True, digest=True)
+                 successful_queries=max(0, (2 if profile_id == "snakeandgopher" else 1) - sum(1 for err in errors if err.get("source", "").endswith("search"))),
+                 failed_queries=sum(1 for err in errors if err.get("source", "").endswith("search")), items_found=len(items), scheduled=True, digest=True)
     for err in errors:
         record_event(A, "news_search_query_failed", prompt_id=profile_id,
                      query=err.get("source", "")[:120], error=err.get("error", "")[:220],
