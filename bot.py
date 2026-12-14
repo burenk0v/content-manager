@@ -84,6 +84,8 @@ DB = TinyDB(DATA / "db.json", ensure_ascii=False)
 S, T, P, C, H, Q = (DB.table("settings"), DB.table("topics"), DB.table("posts"), DB.table("channels"), DB.table("published_topics"), Query())
 R = DB.table("schedules")
 A = DB.table("analytics_events")
+if "news_sources" in DB.tables():
+    DB.drop_table("news_sources")
 NI = DB.table("news_items")
 
 def load_prompt_presets():
@@ -1817,9 +1819,9 @@ def analytics_schedules_text(period="30d"):
 def analytics_news_text(period="30d"):
     events, stats = analytics_snapshot(period)
     news_types = [
-        ("news_collection_started", "Collections started"),
-        ("news_collection_finished", "Collections completed"),
-        ("news_feed_failed", "Feed errors"),
+        ("news_search_started", "Searches started"),
+        ("news_search_finished", "Searches completed"),
+        ("news_search_query_failed", "Search query errors"),
         ("news_ranking_failed", "Ranking errors"),
         ("news_article_extraction_failed", "Extraction errors"),
         ("news_article_generation_failed", "Generation errors"),
@@ -1829,7 +1831,7 @@ def analytics_news_text(period="30d"):
               for event_type, _ in news_types}
     domains = {}
     for event in events:
-        if event.get("event_type") == "news_feed_failed":
+        if event.get("event_type") == "news_search_query_failed":
             domain = event.get("source_domain") or "Unknown source"
             domains[domain] = domains.get(domain, 0) + 1
     lines = [
@@ -1838,7 +1840,7 @@ def analytics_news_text(period="30d"):
         f'✍️ Articles generated: {stats["news_articles_generated"]}',
     ]
     lines.extend(f"• {label}: {counts[event_type]}" for event_type, label in news_types)
-    lines.extend(["", "📡 Feed errors by source:"])
+    lines.extend(["", "🔎 Search errors by query:"])
     lines.extend(
         f"• {name}: {count}" for name, count in sorted(domains.items(), key=lambda x: -x[1])[:8]
     ) if domains else lines.append("• No feed errors recorded.")
@@ -1915,7 +1917,7 @@ def analytics_review_payload(period="30d"):
         "metrics": stats,
         "event_counts": event_counts,
         "schedule_failure_examples": schedule_errors,
-        "news_feed_failures_by_source": feed_errors,
+        "news_search_failures_by_query": feed_errors,
         "data_limitations": [
             "Only locally recorded metadata is available.",
             "Historical events before instrumentation are not backfilled.",
