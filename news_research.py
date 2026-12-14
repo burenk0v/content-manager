@@ -540,10 +540,12 @@ def is_article_candidate(item):
     parsed = urlparse(str(item.get("url") or ""))
     path = re.sub(r"/+", "/", parsed.path or "/").rstrip("/") or "/"
     lowered_path = path.lower()
-    if not title or path == "/":
-        return False, "homepage or missing title"
+    if not title:
+        return False, "missing title"
     if any(pattern.fullmatch(title) for pattern in _NON_ARTICLE_TITLE_PATTERNS):
         return False, "blog, news, or archive index title"
+    if path == "/":
+        return False, "homepage URL"
     segments = [segment for segment in lowered_path.split("/") if segment]
     if lowered_path in _NON_ARTICLE_PATHS:
         return False, "blog, category, tag, or archive index URL"

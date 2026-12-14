@@ -162,7 +162,7 @@ class AsyncNewsDiscoveryTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(items, [])
         self.assertEqual(errors[0]["source"], "Article validation")
-        self.assertIn("No readable article pages remained", errors[0]["error"])
+        self.assertIn("no readable article pages remained", errors[0]["error"])
 
     async def test_api_key_is_required(self):
         with self.assertRaisesRegex(ValueError, "Tavily Search API key"):
