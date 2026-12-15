@@ -6,10 +6,10 @@ import re
 def is_obvious_reference_page(item):
     """Reject generic blog and version-reference pages, not specific articles."""
     title = " ".join(str(item.get("title") or "").split()).strip()
-    normalized = re.sub(r"\\s+", " ", title).casefold()
-    if re.search(r"\\b(?:latest|current)\\s+version\\b.*\\bchangelog\\b|\\bchangelog\\b.*\\b(?:latest|current)\\s+version\\b", normalized):
+    normalized = re.sub(r"\s+", " ", title).casefold()
+    if re.search(r"\b(?:latest|current)\\s+version\\b.*\\bchangelog\\b|\\bchangelog\\b.*\\b(?:latest|current)\\s+version\\b", normalized):
         return True
-    if re.search(r"(?:^|[|–—-])\\s*blog\\s*$", normalized):
+    if re.search(r"(?:^|[|–—-])\s*blog\s*$", normalized):
         return True
     return False
 
