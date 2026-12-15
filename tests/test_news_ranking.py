@@ -1,9 +1,31 @@
 import unittest
 
-from news_ranking import parse_news_ranking_response
+from news_ranking import is_obvious_reference_page, parse_news_ranking_response
 
 
 class NewsRankingTests(unittest.TestCase):
+
+    def test_rejects_generic_latest_version_changelog_reference(self):
+        self.assertTrue(is_obvious_reference_page({
+            "title": "Python: latest version & changelog — patchletter",
+        }))
+
+    def test_rejects_generic_blog_index_title(self):
+        self.assertTrue(is_obvious_reference_page({
+            "title": "Captured Technology - .Net Development - Blog",
+        }))
+
+    def test_keeps_specific_release_announcement(self):
+        self.assertFalse(is_obvious_reference_page({
+            "title": "Announcement: distlib 0.4.5 released on PyPI",
+        }))
+
+    def test_keeps_weekly_ecosystem_digest(self):
+        self.assertFalse(is_obvious_reference_page({
+            "title": "This Week in Package Management: 12 December 2026",
+        }))
+
+
     def test_parses_zero_based_integer_indices(self):
         self.assertEqual(
             parse_news_ranking_response('{"ranked_indices":[2,0,1]}', 3),
