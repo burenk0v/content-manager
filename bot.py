@@ -1411,7 +1411,7 @@ async def rank_news_candidates(prompt, items):
             "title": item.get("title", ""),
             "source": item.get("source_name", ""),
             "published": item.get("published_at", ""),
-            "excerpt": (item.get("summary") or "")[:900],
+            "excerpt": (item.get("full_content") or item.get("summary") or "")[:900],
         }
         for index, item in enumerate(items[:15])
     ]
@@ -1491,9 +1491,11 @@ async def news_find_latest(callback):
         return
     expected_queries = 2 if prompt_id == "snakeandgopher" else 1
     record_event(A, "news_search_finished", prompt_id=prompt_id, provider="tavily",
-                 successful_queries=max(0, expected_queries - len(errors)),
-                 failed_queries=len(errors), items_found=len(items))
+                 successful_queries=max(0, expected_queries - sum(1 for error in errors if error.get("source", "").endswith("search"))),
+                 failed_queries=sum(1 for error in errors if error.get("source", "").endswith("search")), items_found=len(items))
     for error in errors:
+        if not error.get("source", "").endswith("search"):
+            continue
         record_event(A, "news_search_query_failed", prompt_id=prompt_id,
                      query=error.get("source", "")[:120], error=error.get("error", "")[:220])
     now = datetime.now(timezone.utc).isoformat()
@@ -1628,14 +1630,24 @@ async def news_generate_article(callback):
         return
     await callback.answer("🔎 Reading source and preparing article…")
     try:
-        article = await fetch_article_excerpt(item.get("url", ""))
+        cached_body = str(item.get("full_content") or "").strip()
+        if len(cached_body) >= 350:
+            article = {
+                "title": item.get("article_title") or item.get("title", ""),
+                "text": cached_body[:24000],
+                "extraction_method": item.get("article_extraction_method") or "Verified article body",
+                "character_count": min(len(cached_body), 24000),
+                "url": item.get("url", ""),
+            }
+        else:
+            article = await fetch_article_excerpt(item.get("url", ""))
     except Exception as error:
         feed_body = str(item.get("full_content") or "").strip()
         if len(feed_body) >= 350:
             article = {
-                "title": item.get("title", ""),
+                "title": item.get("article_title") or item.get("title", ""),
                 "text": feed_body[:24000],
-                "extraction_method": "Search result excerpt fallback",
+                "extraction_method": item.get("article_extraction_method") or "Verified article body",
                 "character_count": min(len(feed_body), 24000),
                 "url": item.get("url", ""),
             }
@@ -1644,10 +1656,6 @@ async def news_generate_article(callback):
                 source_domain=urlparse(item.get("url", "")).netloc,
                 article_characters=article["character_count"],
                 fetch_error_type=type(error).__name__,
-            )
-            logging.info(
-                "Using full article content supplied by search for %s",
-                item.get("url", ""),
             )
         else:
             NI.update({
@@ -3935,9 +3943,11 @@ async def generate_scheduled_news_post(status_message, schedule):
     record_event(A, "news_search_started", prompt_id=profile_id, provider="tavily", scheduled=True)
     items, errors = await search_news(get("tavily_api_key"), profile_id)
     record_event(A, "news_search_finished", prompt_id=profile_id, provider="tavily",
-                 successful_queries=max(0, (2 if profile_id == "snakeandgopher" else 1) - len(errors)),
-                 failed_queries=len(errors), items_found=len(items), scheduled=True)
+                 successful_queries=max(0, (2 if profile_id == "snakeandgopher" else 1) - sum(1 for err in errors if err.get("source", "").endswith("search"))),
+                 failed_queries=sum(1 for err in errors if err.get("source", "").endswith("search")), items_found=len(items), scheduled=True)
     for err in errors:
+        if not err.get("source", "").endswith("search"):
+            continue
         record_event(A, "news_search_query_failed", prompt_id=profile_id,
                      query=err.get("source", "")[:120], error=err.get("error", "")[:220], scheduled=True)
     available=[]
@@ -3968,12 +3978,13 @@ async def generate_scheduled_news_post(status_message, schedule):
     for item in ranked:
         item_id=item["doc_id"]
         try:
-            try: article=await fetch_article_excerpt(item.get("url",""))
-            except Exception:
-                body=str(item.get("full_content") or "").strip()
-                if len(body)<1200: raise
-                article={"title":item.get("title",""),"text":body[:24000],"extraction_method":"Search result excerpt fallback",
+            body=str(item.get("full_content") or "").strip()
+            if len(body)>=350:
+                article={"title":item.get("article_title") or item.get("title",""),"text":body[:24000],
+                         "extraction_method":item.get("article_extraction_method") or "Verified article body",
                          "character_count":min(len(body),24000),"url":item.get("url","")}
+            else:
+                article=await fetch_article_excerpt(item.get("url",""))
             if len(article.get("text",""))<350: raise ValueError("The extracted article body is too short.")
         except Exception as error:
             NI.update({"last_error_stage":"article_extraction","last_error":str(error)[:700],
@@ -4023,9 +4034,11 @@ async def generate_scheduled_news_digest_post(status_message, schedule):
         raise ValueError("The selected Weekly Signal news profile no longer exists.")
     items, errors = await search_news(get("tavily_api_key"), profile_id)
     record_event(A, "news_search_finished", prompt_id=profile_id, provider="tavily",
-                 successful_queries=max(0, (2 if profile_id == "snakeandgopher" else 1) - len(errors)),
-                 failed_queries=len(errors), items_found=len(items), scheduled=True, digest=True)
+                 successful_queries=max(0, (2 if profile_id == "snakeandgopher" else 1) - sum(1 for err in errors if err.get("source", "").endswith("search"))),
+                 failed_queries=sum(1 for err in errors if err.get("source", "").endswith("search")), items_found=len(items), scheduled=True, digest=True)
     for err in errors:
+        if not err.get("source", "").endswith("search"):
+            continue
         record_event(A, "news_search_query_failed", prompt_id=profile_id,
                      query=err.get("source", "")[:120], error=err.get("error", "")[:220],
                      scheduled=True, digest=True)
@@ -4072,20 +4085,18 @@ async def generate_scheduled_news_digest_post(status_message, schedule):
     extraction_errors = []
     for item in ranked:
         try:
-            try:
+            body = str(item.get("full_content") or "").strip()
+            if len(body) >= 350:
+                article = {
+                    "title": item.get("article_title") or item.get("title", ""),
+                    "text": body[:3500],
+                    "extraction_method": item.get("article_extraction_method") or "Verified article body",
+                    "character_count": min(len(body), 3500), "url": item.get("url", ""),
+                }
+            else:
                 article = await fetch_article_excerpt(item.get("url", ""))
-            except Exception:
-                article = {"text": ""}
             if len(article.get("text", "")) < 350:
-                body = str(item.get("full_content") or "").strip()
-                if len(body) >= 1200:
-                    article = {
-                        "title": item.get("title", ""), "text": body[:3500],
-                        "extraction_method": "Search result excerpt fallback",
-                        "character_count": min(len(body), 3500), "url": item.get("url", ""),
-                    }
-                else:
-                    raise ValueError("The extracted article body is too short.")
+                raise ValueError("The extracted article body is too short.")
             selected_articles.append((item, article))
             if len(selected_articles) == 6:
                 break

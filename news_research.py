@@ -213,7 +213,19 @@ async def search_news(api_key, profile_id):
             duplicate.setdefault("also_seen_in", []).append(item["source_name"])
         else:
             deduplicated.append(item)
-    return deduplicated[:60], errors
+    # Only real, readable article pages should reach the AI relevance ranker.
+    candidates = deduplicated[:15]
+    validated, rejected = await validate_news_candidates(candidates)
+    if not validated and rejected:
+        reasons = {}
+        for reason in rejected:
+            reasons[reason] = reasons.get(reason, 0) + 1
+        details = "; ".join(f"{reason} ({count})" for reason, count in sorted(reasons.items()))
+        errors.append({
+            "source": "Article validation",
+            "error": f"Rejected {len(rejected)} search results; no readable article pages remained. {details}",
+        })
+    return validated, errors
 
 
 ARTICLE_MIN_TEXT_CHARS = 350
@@ -509,3 +521,70 @@ async def fetch_article_excerpt(url):
     article = extract_article_content(body)
     article["url"] = final_url
     return article
+
+
+
+_NON_ARTICLE_TITLE_PATTERNS = (
+    re.compile(r"^(?:blog|news|posts|archive|all posts)(?:\s*[|:–—-].*)?$", re.I),
+    re.compile(r"^20\d{2}\s+posts$", re.I),
+)
+_NON_ARTICLE_PATHS = {
+    "/blog", "/blogs", "/news", "/posts", "/archive", "/archives",
+    "/category", "/categories", "/tag", "/tags", "/page",
+}
+
+
+def is_article_candidate(item):
+    """Reject obvious site indexes and archive pages before downloading them."""
+    title = " ".join(str(item.get("title") or "").split()).strip()
+    parsed = urlparse(str(item.get("url") or ""))
+    path = re.sub(r"/+", "/", parsed.path or "/").rstrip("/") or "/"
+    lowered_path = path.lower()
+    if not title:
+        return False, "missing title"
+    if any(pattern.fullmatch(title) for pattern in _NON_ARTICLE_TITLE_PATTERNS):
+        return False, "blog, news, or archive index title"
+    if path == "/":
+        return False, "homepage URL"
+    segments = [segment for segment in lowered_path.split("/") if segment]
+    if lowered_path in _NON_ARTICLE_PATHS:
+        return False, "blog, category, tag, or archive index URL"
+    if segments and re.fullmatch(r"20\d{2}", segments[-1]):
+        return False, "year archive URL"
+    if len(segments) >= 2 and segments[-2] in {"category", "categories", "tag", "tags", "archive", "archives"}:
+        return False, "category, tag, or archive URL"
+    if len(segments) >= 2 and segments[-2] == "page" and segments[-1].isdigit():
+        return False, "pagination URL"
+    return True, ""
+
+
+async def validate_news_candidates(items):
+    """Keep only candidates whose public URL contains an extractable article body."""
+    semaphore = asyncio.Semaphore(8)
+
+    async def validate(item):
+        allowed, reason = is_article_candidate(item)
+        if not allowed:
+            return None, reason
+        async with semaphore:
+            try:
+                article = await asyncio.wait_for(fetch_article_excerpt(item["url"]), timeout=15)
+            except Exception as error:
+                return None, f"article body unavailable ({type(error).__name__}: {str(error)[:100]})"
+        validated = dict(item)
+        validated["full_content"] = article["text"]
+        validated["article_title"] = article.get("title") or item.get("title", "")
+        validated["article_extraction_method"] = article.get("extraction_method", "")
+        validated["article_character_count"] = article.get("character_count", len(article["text"]))
+        validated["url"] = article.get("url") or item["url"]
+        validated["source_url"] = validated["url"]
+        return validated, ""
+
+    results = await asyncio.gather(*(validate(item) for item in items))
+    accepted, rejected = [], []
+    for item, reason in results:
+        if item is not None:
+            accepted.append(item)
+        elif reason:
+            rejected.append(reason)
+    return accepted, rejected
