@@ -4045,10 +4045,77 @@ async def generate_scheduled_news_digest_post(status_message, schedule):
     prompt = next((entry for entry in load_prompt_presets() if entry["id"] == profile_id), None)
     if not prompt:
         raise ValueError("The selected Weekly Signal news profile no longer exists.")
-    items, errors = await search_news(get("tavily_api_key"), profile_id)
+    now = datetime.now(timezone.utc)
+
+    def collect_available(search_items, lookback_days):
+        counts = {
+            "received": len(search_items), "missing_date": 0, "invalid_date": 0,
+            "outside_window": 0, "already_used": 0, "duplicate_topic": 0,
+        }
+        eligible = []
+        cutoff_at = now - timedelta(days=lookback_days)
+        for item in search_items:
+            old = NI.get((Q.prompt_id == profile_id) & (Q.item_key == item["item_key"]))
+            record = dict(item)
+            record.update({"prompt_id": profile_id, "fetched_at": now.isoformat()})
+            if old:
+                NI.update(record, doc_ids=[old.doc_id])
+                record["selected_at"] = old.get("selected_at")
+                record["published_at_use"] = old.get("published_at_use")
+                record["doc_id"] = old.doc_id
+            else:
+                record["doc_id"] = NI.insert(record)
+
+            if record.get("selected_at") or record.get("published_at_use"):
+                counts["already_used"] += 1
+                continue
+            published_value = record.get("published_at")
+            if not published_value:
+                counts["missing_date"] += 1
+                continue
+            try:
+                published_at = datetime.fromisoformat(str(published_value).replace("Z", "+00:00"))
+                if published_at.tzinfo is None:
+                    published_at = published_at.replace(tzinfo=timezone.utc)
+            except (TypeError, ValueError, OverflowError):
+                counts["invalid_date"] += 1
+                continue
+            if not cutoff_at <= published_at <= now + timedelta(minutes=10):
+                counts["outside_window"] += 1
+                continue
+            if find_duplicate_topic(record.get("title", "")):
+                counts["duplicate_topic"] += 1
+                continue
+            eligible.append(record)
+        return filter_recent_unpublished_items(
+            eligible, now=now, lookback_days=lookback_days, max_items=15
+        ), counts
+
+    items, errors = await search_news(get("tavily_api_key"), profile_id, time_range="week")
+    available, week_counts = collect_available(items, 7)
+    search_windows = [{"window": "7 days", "items_found": len(items), "eligible": len(available)}]
+
+    if len(available) < 3:
+        month_items, month_errors = await search_news(
+            get("tavily_api_key"), profile_id, time_range="month"
+        )
+        errors.extend(month_errors)
+        combined = {item["item_key"]: item for item in items}
+        combined.update({item["item_key"]: item for item in month_items})
+        items = list(combined.values())
+        available, month_counts = collect_available(items, 30)
+        search_windows.append({
+            "window": "30 days", "items_found": len(month_items), "eligible": len(available),
+        })
+    else:
+        month_counts = {}
+
+    search_errors = [err for err in errors if err.get("source", "").endswith("search")]
+    queries_per_window = 2 if profile_id == "snakeandgopher" else 1
     record_event(A, "news_search_finished", prompt_id=profile_id, provider="tavily",
-                 successful_queries=max(0, (2 if profile_id == "snakeandgopher" else 1) - sum(1 for err in errors if err.get("source", "").endswith("search"))),
-                 failed_queries=sum(1 for err in errors if err.get("source", "").endswith("search")), items_found=len(items), scheduled=True, digest=True)
+                 successful_queries=max(0, queries_per_window * len(search_windows) - len(search_errors)),
+                 failed_queries=len(search_errors), items_found=len(items), scheduled=True, digest=True,
+                 search_windows=search_windows, eligibility_7d=week_counts, eligibility_30d=month_counts)
     for err in errors:
         if not err.get("source", "").endswith("search"):
             continue
@@ -4056,34 +4123,30 @@ async def generate_scheduled_news_digest_post(status_message, schedule):
                      query=err.get("source", "")[:120], error=err.get("error", "")[:220],
                      scheduled=True, digest=True)
 
-    now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(days=7)
-    available = []
-    for item in items:
-        old = NI.get((Q.prompt_id == profile_id) & (Q.item_key == item["item_key"]))
-        record = dict(item)
-        record.update({"prompt_id": profile_id, "fetched_at": now.isoformat()})
-        if old:
-            NI.update(record, doc_ids=[old.doc_id])
-            record["selected_at"] = old.get("selected_at")
-            record["published_at_use"] = old.get("published_at_use")
-            record["doc_id"] = old.doc_id
-        else:
-            record["doc_id"] = NI.insert(record)
+    async def skip_weekly_signal(message, reason, **details):
+        record_event(A, "news_digest_skipped", prompt_id=profile_id, reason=reason,
+                     scheduled=True, digest=True, **details)
+        try:
+            await status_message.edit_text(message, parse_mode=None)
+        except Exception:
+            logging.exception("Could not update skipped Weekly Signal status message")
+        return None
 
-        if record.get("selected_at") or record.get("published_at_use"):
-            continue
-        if not find_duplicate_topic(record.get("title", "")):
-            available.append(record)
-
-    available = filter_recent_unpublished_items(
-        available, now=now, lookback_days=7, max_items=15
-    )
     if len(available) < 3:
-        raise ValueError(
-            f"Weekly Signal needs at least 3 recent, unpublished stories; found {len(available)}."
+        diagnostics = month_counts or week_counts
+        reason = (
+            f"Only {len(available)} eligible stories after searching 7 and 30 days; "
+            f"30-day diagnostics: {diagnostics}."
+        )
+        return await skip_weekly_signal(
+            "🗞️ Weekly Signal skipped — fewer than 3 verified, recent and unpublished stories "
+            "were found, even after expanding the search to 30 days. No post was published.\n\n"
+            + reason,
+            "insufficient_eligible_stories", search_windows=search_windows,
+            eligibility_7d=week_counts, eligibility_30d=month_counts,
         )
 
+    cutoff = now - timedelta(days=30)
     ranked, ai_ranked, ranking_error = await rank_news_candidates(prompt, available)
     if ranking_error:
         record_event(A, "news_ranking_failed", prompt_id=profile_id,
@@ -4092,7 +4155,10 @@ async def generate_scheduled_news_digest_post(status_message, schedule):
         record_event(A, "news_ranking_finished", prompt_id=profile_id,
                      candidate_count=len(available), scheduled=True, digest=True)
     if not ranked:
-        raise ValueError("No search results met the Weekly Signal editorial relevance threshold.")
+        return await skip_weekly_signal(
+            "🗞️ Weekly Signal skipped — none of the available stories met the Python & Go relevance criteria. No post was published.",
+            "no_editorially_relevant_stories", candidate_count=len(available),
+        )
 
     selected_articles = []
     extraction_errors = []
@@ -4123,9 +4189,12 @@ async def generate_scheduled_news_digest_post(status_message, schedule):
 
     if len(selected_articles) < 3:
         details = "; ".join(extraction_errors[:3])
-        raise ValueError(
-            f"Weekly Signal needs at least 3 readable source articles; extracted {len(selected_articles)}."
-            + ((" " + details) if details else "")
+        return await skip_weekly_signal(
+            f"🗞️ Weekly Signal skipped — only {len(selected_articles)} readable source articles "
+            "could be verified; at least 3 are required. No post was published."
+            + (("\n\n" + details) if details else ""),
+            "insufficient_readable_articles", readable_count=len(selected_articles),
+            extraction_errors=extraction_errors[:3],
         )
 
     sections = [
@@ -4240,8 +4309,9 @@ async def schedule_worker(bot):
                             "draft_message_id": status.message_id,
                         })
                         await generate_automatic_post(status, post_id, edit=True)
-                    run_stage = "delivery"
-                    await publish_scheduled_post(bot, post_id, schedule, status)
+                    if post_id is not None:
+                        run_stage = "delivery"
+                        await publish_scheduled_post(bot, post_id, schedule, status)
                 except Exception as error:
                     logging.exception("Scheduled publication %s failed", schedule_id)
                     failed_post = P.get(doc_id=post_id) if post_id is not None else {}

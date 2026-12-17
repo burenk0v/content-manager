@@ -125,12 +125,12 @@ async def _read_public_url(session, url, *, max_bytes, timeout, resource_label="
     raise ValueError("Could not fetch the article.")
 
 
-async def _tavily_search(api_key, query):
+async def _tavily_search(api_key, query, time_range="week"):
     timeout = aiohttp.ClientTimeout(total=35, connect=10, sock_read=25)
     headers = {"Authorization": "Bearer " + api_key, "Content-Type": "application/json"}
     payload = {
         "query": query, "search_depth": "basic", "topic": "general",
-        "time_range": "week", "max_results": 15,
+        "time_range": time_range, "max_results": 15,
         "include_published_date": True, "filter_by_published_date": False,
         "include_answer": False, "include_raw_content": False,
     }
@@ -153,7 +153,7 @@ async def _tavily_search(api_key, query):
     return results
 
 
-async def search_news(api_key, profile_id):
+async def search_news(api_key, profile_id, time_range="week"):
     """Search the web for fresh stories and normalize them for the existing editorial pipeline."""
     if not api_key:
         raise ValueError("Configure a Tavily Search API key in Settings before searching for news.")
@@ -169,7 +169,7 @@ async def search_news(api_key, profile_id):
     else:
         queries = [(profile_id, f"{profile_id} software developer engineering latest news releases tools")]
     outcomes = await asyncio.gather(
-        *(_tavily_search(api_key, query) for _, query in queries),
+        *(_tavily_search(api_key, query, time_range=time_range) for _, query in queries),
         return_exceptions=True,
     )
     items, errors = [], []

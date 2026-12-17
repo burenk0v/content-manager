@@ -100,6 +100,10 @@ class AsyncNewsDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 items, errors = await search_news("tvly-test-key", "snakeandgopher")
 
         self.assertEqual(search.await_count, 2)
+        self.assertEqual(
+            [call.kwargs.get("time_range") for call in search.await_args_list],
+            ["week", "week"],
+        )
         self.assertEqual(errors, [])
         self.assertEqual({item["discovery_query"] for item in items}, {"Python", "Go"})
         self.assertEqual(items[0]["source_name"], "python.org")
